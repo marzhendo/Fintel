@@ -2,13 +2,22 @@ import { useState, useEffect } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useTranslation } from "../useTranslation";
 import { useStore } from "../store";
+import { formatMonthYearLabel, formatRupiah } from "../utils/formatters";
 
 interface DailyExpenseTotal {
   date: string;
   total: number;
 }
 
-export function SpendingCalendar({ onDateClick }: { onDateClick: (date: string) => void }) {
+interface SpendingCalendarProps {
+  selectedDate?: string | null;
+  onDateClick: (date: string) => void;
+}
+
+export function SpendingCalendar({
+  selectedDate,
+  onDateClick,
+}: SpendingCalendarProps) {
   const { t, language } = useTranslation();
   const { refreshFlag, transactions } = useStore();
   const [currentDate, setCurrentDate] = useState(new Date());
@@ -17,109 +26,75 @@ export function SpendingCalendar({ onDateClick }: { onDateClick: (date: string) 
   useEffect(() => {
     const year = currentDate.getFullYear();
     const month = String(currentDate.getMonth() + 1).padStart(2, "0");
-    invoke<DailyExpenseTotal[]>("get_daily_expense_totals", { month: `${year}-${month}` })
+    invoke<DailyExpenseTotal[]>("get_daily_expense_totals", {
+      month: `${year}-${month}`,
+    })
       .then((res) => setData(Array.isArray(res) ? res : []))
       .catch(console.error);
   }, [currentDate, refreshFlag, transactions]);
 
   const positiveTotals = data.map((d) => d.total).filter((v) => v > 0);
-  const maxExpense = positiveTotals.length > 0 ? Math.max(...positiveTotals) : 0;
-  const minPositive = positiveTotals.length > 0 ? Math.min(...positiveTotals) : 0;
+  const maxExpense =
+    positiveTotals.length > 0 ? Math.max(...positiveTotals) : 0;
+  const minPositive =
+    positiveTotals.length > 0 ? Math.min(...positiveTotals) : 0;
 
-  // 5 tingkatan kontras warna dari nominal terkecil (sangat terang) hingga terbesar (sangat gelap)
-  const getIntensityStyle = (amount: number): { cell: string; badge: string; level: number } => {
+  const getIntensityClass = (amount: number): { cell: string; amountText: string } => {
     if (amount <= 0 || maxExpense <= 0) {
       return {
-        cell: "bg-surface-container-lowest text-on-surface border-surface-container-high/60 hover:bg-surface-container-low",
-        badge: "text-on-surface-variant",
-        level: 0,
+        cell: "bg-card text-ink border-hairline hover:bg-hover",
+        amountText: "text-ink-muted",
       };
     }
 
-    // Normalisasi akar kuadrat (sqrt) antara nilai terkecil dan terbesar bulan ini
-    // sehingga gradasi terang -> gelap tersebar merata di 5 level kontras
-    let norm = 1;
-    if (maxExpense > minPositive) {
-      norm = Math.sqrt((amount - minPositive) / (maxExpense - minPositive));
-    } else {
-      norm = 0.5;
-    }
+    const norm =
+      maxExpense > minPositive
+        ? Math.sqrt((amount - minPositive) / (maxExpense - minPositive))
+        : 0.5;
 
-    if (norm <= 0.15) {
-      // Level 1: Sangat Terang (Nominal paling kecil)
+    if (norm <= 0.2) {
       return {
-        cell: "bg-[#D8F3DC] text-[#1B4332] border-[#B7E4C7] shadow-2xs",
-        badge: "text-[#1B4332] bg-white/70 px-1.5 py-0.5 rounded-md",
-        level: 1,
+        cell: "bg-[#EFF6FF] text-ink border-[#DBEAFE] hover:bg-[#DBEAFE]",
+        amountText: "text-[#1D4ED8]",
       };
     }
-    if (norm <= 0.38) {
-      // Level 2: Terang - Sedang
+    if (norm <= 0.45) {
       return {
-        cell: "bg-[#95D5B2] text-[#081C15] border-[#74C69D] shadow-2xs",
-        badge: "text-[#081C15] bg-white/60 px-1.5 py-0.5 rounded-md",
-        level: 2,
+        cell: "bg-[#DBEAFE] text-ink border-[#BFDBFE] hover:bg-[#BFDBFE]",
+        amountText: "text-[#1E40AF]",
       };
     }
-    if (norm <= 0.65) {
-      // Level 3: Sedang (Medium Emerald)
+    if (norm <= 0.7) {
       return {
-        cell: "bg-[#40916C] text-white border-[#2D6A4F] shadow-xs",
-        badge: "text-white bg-black/20 px-1.5 py-0.5 rounded-md",
-        level: 3,
+        cell: "bg-[#93C5FD] text-[#0F172A] border-[#60A5FA]",
+        amountText: "text-[#0F172A]",
       };
     }
-    if (norm <= 0.88) {
-      // Level 4: Gelap (Deep Emerald)
+    if (norm <= 0.9) {
       return {
-        cell: "bg-[#1B4332] text-white border-[#081C15] shadow-sm",
-        badge: "text-[#D8F3DC] bg-white/15 px-1.5 py-0.5 rounded-md",
-        level: 4,
+        cell: "bg-[#2563EB] text-white border-[#1D4ED8]",
+        amountText: "text-white/90",
       };
     }
-    // Level 5: Sangat Gelap (Nominal paling besar / Puncak pengeluaran)
     return {
-      cell: "bg-[#081C15] text-white border-[#081C15] shadow-md ring-2 ring-[#40916C]/50",
-      badge: "text-[#95D5B2] bg-white/15 px-1.5 py-0.5 rounded-md",
-      level: 5,
+      cell: "bg-[#111827] text-white border-[#111827]",
+      amountText: "text-white/85",
     };
   };
 
-  const handlePrevMonth = () => {
-    setCurrentDate(new Date(currentDate.getFullYear(), currentDate.getMonth() - 1, 1));
-  };
-
-  const handleNextMonth = () => {
-    setCurrentDate(new Date(currentDate.getFullYear(), currentDate.getMonth() + 1, 1));
-  };
-
-  const getDaysInMonth = (year: number, month: number) => new Date(year, month + 1, 0).getDate();
-  const getFirstDayOfMonth = (year: number, month: number) => new Date(year, month, 1).getDay();
-
   const year = currentDate.getFullYear();
   const monthIndex = currentDate.getMonth();
-  const daysInMonth = getDaysInMonth(year, monthIndex);
-  const firstDay = getFirstDayOfMonth(year, monthIndex);
+  const daysInMonth = new Date(year, monthIndex + 1, 0).getDate();
+  const firstDay = new Date(year, monthIndex, 1).getDay();
 
   const daysList: (number | null)[] = [];
   for (let i = 0; i < firstDay; i++) daysList.push(null);
   for (let i = 1; i <= daysInMonth; i++) daysList.push(i);
 
-  const formatCurrency = (amount: number) => {
-    if (amount >= 1000000) {
-      const jt = amount / 1000000;
-      return (Number.isInteger(jt) ? jt.toString() : jt.toFixed(1)) + (language === "id" ? "jt" : "M");
-    }
-    if (amount >= 1000) {
-      return Math.round(amount / 1000) + (language === "id" ? "rb" : "k");
-    }
-    return amount.toString();
-  };
-
-  const monthName = new Intl.DateTimeFormat(language === "id" ? "id-ID" : "en-US", {
-    month: "long",
-    year: "numeric",
-  }).format(currentDate);
+  const monthIso = `${year}-${String(monthIndex + 1).padStart(2, "0")}`;
+  const monthLabel = formatMonthYearLabel(monthIso, language, {
+    longMonth: true,
+  });
 
   const weekDays = [
     t("cal_sun"),
@@ -132,67 +107,85 @@ export function SpendingCalendar({ onDateClick }: { onDateClick: (date: string) 
   ];
 
   return (
-    <div className="bg-surface-container-lowest p-6 rounded-3xl shadow-sm border border-surface-container">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5">
+    <div className="surface-card p-4 space-y-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h3 className="font-bold text-lg text-on-surface">{t("dash_spending_calendar")}</h3>
-          <p className="text-xs text-on-surface-variant">
-            {language === "id"
-              ? "Semakin gelap warna tanggal, semakin besar pengeluaran pada hari tersebut."
-              : "Darker dates indicate higher spending on that day."}
-          </p>
+          <h3 className="font-display text-sm font-semibold text-ink">
+            {t("dash_spending_calendar")}
+          </h3>
+          <p className="text-xs text-ink-muted mt-0.5">{t("cal_subtitle")}</p>
         </div>
-        <div className="flex items-center gap-2 self-start sm:self-auto bg-surface-container px-2 py-1 rounded-2xl border border-surface-container-high">
+
+        <div className="flex items-center gap-1 bg-subtle p-0.5 rounded-lg border border-hairline">
           <button
             type="button"
-            onClick={handlePrevMonth}
-            className="p-1.5 rounded-xl hover:bg-surface-container-high text-on-surface-variant transition-colors"
+            onClick={() => setCurrentDate(new Date(year, monthIndex - 1, 1))}
+            aria-label={t("cal_prev_month")}
+            className="w-8 h-8 rounded-md flex items-center justify-center text-ink-secondary hover:text-ink hover:bg-hover btn-press"
           >
-            <span className="material-symbols-rounded text-lg block">chevron_left</span>
+            <span className="material-symbols-rounded text-[18px]">
+              chevron_left
+            </span>
           </button>
-          <span className="font-bold text-sm w-36 text-center text-on-surface">{monthName}</span>
+          <span className="text-xs font-semibold text-ink w-32 text-center num-tabular">
+            {monthLabel}
+          </span>
           <button
             type="button"
-            onClick={handleNextMonth}
-            className="p-1.5 rounded-xl hover:bg-surface-container-high text-on-surface-variant transition-colors"
+            onClick={() => setCurrentDate(new Date(year, monthIndex + 1, 1))}
+            aria-label={t("cal_next_month")}
+            className="w-8 h-8 rounded-md flex items-center justify-center text-ink-secondary hover:text-ink hover:bg-hover btn-press"
           >
-            <span className="material-symbols-rounded text-lg block">chevron_right</span>
+            <span className="material-symbols-rounded text-[18px]">
+              chevron_right
+            </span>
           </button>
         </div>
       </div>
 
-      <div className="grid grid-cols-7 gap-2.5">
-        {weekDays.map((wd, i) => (
+      {/* Compact 7-column grid */}
+      <div className="grid grid-cols-7 gap-1.5">
+        {weekDays.map((wd) => (
           <div
-            key={i}
-            className="text-center text-xs font-bold text-on-surface-variant uppercase tracking-wider mb-1"
+            key={wd}
+            className="text-center text-[11px] font-medium text-ink-muted py-1"
           >
             {wd}
           </div>
         ))}
-        {daysList.map((day, i) => {
-          if (!day) return <div key={i} className="aspect-square" />;
 
-          const dateStr = `${year}-${String(monthIndex + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+        {daysList.map((day, idx) => {
+          if (!day) return <div key={`empty-${idx}`} className="h-11" />;
+          const dateStr = `${year}-${String(monthIndex + 1).padStart(
+            2,
+            "0"
+          )}-${String(day).padStart(2, "0")}`;
           const dailyTotal = data.find((d) => d.date === dateStr)?.total || 0;
-          const style = getIntensityStyle(dailyTotal);
+          const isSelected = selectedDate === dateStr;
+          const style = getIntensityClass(dailyTotal);
 
           return (
             <button
-              key={i}
+              key={dateStr}
               type="button"
               onClick={() => onDateClick(dateStr)}
-              title={
-                dailyTotal > 0
-                  ? `${dateStr}: Rp ${dailyTotal.toLocaleString("id-ID")}`
-                  : `${dateStr}: Rp 0`
-              }
-              className={`aspect-square rounded-2xl flex flex-col items-center justify-center p-1.5 transition-all hover:scale-105 border cursor-pointer ${style.cell}`}
+              title={`${dateStr}: ${formatRupiah(dailyTotal)}`}
+              className={`h-11 rounded-lg border flex flex-col items-center justify-center px-1 btn-press ${
+                style.cell
+              } ${isSelected ? "ring-2 ring-accent ring-offset-1" : ""}`}
             >
-              <span className="font-bold text-sm leading-tight">{day}</span>
+              <span className="text-xs font-semibold num-tabular leading-tight">
+                {day}
+              </span>
               {dailyTotal > 0 && (
-                <span className={`text-[10px] font-extrabold mt-1 leading-none ${style.badge}`}>
-                  {formatCurrency(dailyTotal)}
+                <span
+                  className={`text-[10px] font-medium num-tabular leading-none mt-0.5 truncate max-w-full ${style.amountText}`}
+                >
+                  {formatRupiah(dailyTotal, {
+                    compact: true,
+                    prefix: false,
+                    language,
+                  })}
                 </span>
               )}
             </button>
@@ -200,47 +193,19 @@ export function SpendingCalendar({ onDateClick }: { onDateClick: (date: string) 
         })}
       </div>
 
-      {/* Legend Intensitas Heatmap */}
-      <div className="mt-5 pt-4 border-t border-surface-container-high flex flex-wrap items-center justify-between gap-3 text-xs text-on-surface-variant">
-        <span className="font-medium">
-          {language === "id"
-            ? "Klik tanggal untuk memfilter daftar transaksi pada hari tersebut."
-            : "Click any date to filter transactions for that day."}
-        </span>
-        <div className="flex items-center gap-1.5">
-          <span className="font-semibold text-[11px] mr-1">
-            {language === "id" ? "Kecil" : "Low"}
-          </span>
-          <span
-            className="w-4 h-4 rounded-md bg-surface-container-lowest border border-surface-container-high inline-block"
-            title="Rp 0"
-          />
-          <span
-            className="w-4 h-4 rounded-md bg-[#D8F3DC] border border-[#B7E4C7] inline-block"
-            title="Level 1 (Sangat Terang)"
-          />
-          <span
-            className="w-4 h-4 rounded-md bg-[#95D5B2] border border-[#74C69D] inline-block"
-            title="Level 2 (Terang)"
-          />
-          <span
-            className="w-4 h-4 rounded-md bg-[#40916C] border border-[#2D6A4F] inline-block"
-            title="Level 3 (Sedang)"
-          />
-          <span
-            className="w-4 h-4 rounded-md bg-[#1B4332] border border-[#081C15] inline-block"
-            title="Level 4 (Gelap)"
-          />
-          <span
-            className="w-4 h-4 rounded-md bg-[#081C15] border border-[#081C15] inline-block"
-            title="Level 5 (Sangat Gelap)"
-          />
-          <span className="font-semibold text-[11px] ml-1">
-            {language === "id" ? "Besar" : "High"}
-          </span>
+      <div className="pt-3 border-t border-hairline flex flex-wrap items-center justify-between gap-2 text-[11px] text-ink-muted">
+        <span>{t("cal_hint")}</span>
+        <div className="flex items-center gap-1">
+          <span className="mr-1">{t("cal_low")}</span>
+          <span className="w-3.5 h-3.5 rounded bg-card border border-hairline" />
+          <span className="w-3.5 h-3.5 rounded bg-[#EFF6FF] border border-[#DBEAFE]" />
+          <span className="w-3.5 h-3.5 rounded bg-[#DBEAFE] border border-[#BFDBFE]" />
+          <span className="w-3.5 h-3.5 rounded bg-[#93C5FD] border border-[#60A5FA]" />
+          <span className="w-3.5 h-3.5 rounded bg-[#2563EB] border border-[#1D4ED8]" />
+          <span className="w-3.5 h-3.5 rounded bg-[#111827] border border-[#111827]" />
+          <span className="ml-1">{t("cal_high")}</span>
         </div>
       </div>
     </div>
   );
 }
-
