@@ -2,9 +2,27 @@ import { useState, useEffect } from "react";
 import { useTranslation } from "../useTranslation";
 import { invoke } from "@tauri-apps/api/core";
 import { useStore } from "../store";
+import { useSlidingTabs } from "../utils/motion";
+import { type ToastVariant } from "./Toast";
 
-export function Settings(props: any) {
-  const { showToast, openConfirm, closeConfirm } = props;
+interface SettingsProps {
+  showToast: (msg: string, variant?: ToastVariant, duration?: number) => void;
+  openConfirm: (opts: {
+    title: string;
+    description?: string;
+    confirmLabel?: string;
+    confirmVariant?: "danger" | "primary";
+    requireTyping?: string;
+    onConfirm: () => void;
+  }) => void;
+  closeConfirm: () => void;
+}
+
+export function Settings({
+  showToast,
+  openConfirm,
+  closeConfirm,
+}: SettingsProps) {
   const { t, language } = useTranslation();
   const { triggerRefresh, budgetStatus, setLanguage } = useStore();
   const [models, setModels] = useState<string[]>([]);
@@ -14,14 +32,14 @@ export function Settings(props: any) {
   const [reminderTime, setReminderTime] = useState("20:00");
   const [isLoadingModels, setIsLoadingModels] = useState(false);
 
+  const { containerRef: langTabsRef, pillRef: langTabsPillRef } =
+    useSlidingTabs(language, language);
+
   const fetchModels = async () => {
     setIsLoadingModels(true);
     try {
       const m = await invoke<string[]>("get_ollama_models");
-      setModels(m);
-      if (m.length > 0 && !m.includes(selectedModel)) {
-        // Keep selected if present, else fallback
-      }
+      setModels(Array.isArray(m) ? m : []);
     } catch (e) {
       console.error(e);
     } finally {
@@ -39,22 +57,17 @@ export function Settings(props: any) {
   }, [budgetStatus]);
 
   const handleSaveIncome = async () => {
+    const parsed = parseInt(income.replace(/\D/g, ""), 10);
+    if (isNaN(parsed) || parsed < 0) {
+      showToast(t("budget_income_invalid"), "error");
+      return;
+    }
     try {
-      await invoke("set_monthly_income", { amount: parseInt(income, 10) });
+      await invoke("set_monthly_income", { amount: parsed });
       triggerRefresh();
-      showToast(
-        language === "id"
-          ? "Pendapatan bulanan berhasil disimpan!"
-          : "Monthly income successfully saved!",
-        "success"
-      );
+      showToast(t("set_income_saved"), "success");
     } catch (e) {
-      showToast(
-        language === "id"
-          ? "Gagal menyimpan pendapatan: " + String(e)
-          : "Failed to save income: " + String(e),
-        "error"
-      );
+      showToast(String(e), "error");
     }
   };
 
@@ -62,44 +75,34 @@ export function Settings(props: any) {
     setSelectedModel(modelName);
     try {
       await invoke("set_ollama_model", { model: modelName });
-      showToast(
-        language === "id"
-          ? `Model AI diperbarui ke "${modelName}".`
-          : `AI Model updated to "${modelName}".`,
-        "success"
-      );
+      showToast(t("set_model_updated", { model: modelName }), "success");
     } catch (e) {
-      showToast(
-        language === "id"
-          ? "Gagal memperbarui model: " + String(e)
-          : "Failed to update model: " + String(e),
-        "error"
-      );
+      showToast(String(e), "error");
     }
   };
 
-  const handleSaveLanguage = async (newLang: string) => {
+  const handleSaveLanguage = async (newLang: "id" | "en") => {
     try {
       await invoke("set_language", { language: newLang });
-      setLanguage(newLang as "id" | "en");
+      setLanguage(newLang);
       triggerRefresh();
       showToast(
-        newLang === "id" ? "Bahasa diperbarui ke Indonesia!" : "Language updated to English!",
+        newLang === "id"
+          ? "Bahasa diubah ke Indonesia."
+          : "Language changed to English.",
         "success"
       );
     } catch (e) {
-      showToast(
-        newLang === "id"
-          ? "Gagal memperbarui bahasa: " + String(e)
-          : "Failed to update language: " + String(e),
-        "error"
-      );
+      showToast(String(e), "error");
     }
   };
 
   const handleSaveReminder = async () => {
     try {
-      await invoke("set_reminder_settings", { enabled: reminderEnabled, time: reminderTime });
+      await invoke("set_reminder_settings", {
+        enabled: reminderEnabled,
+        time: reminderTime,
+      });
       triggerRefresh();
       showToast(t("toast_saved"), "success");
     } catch (e) {
@@ -119,219 +122,238 @@ export function Settings(props: any) {
         try {
           await invoke("reset_all_data");
           triggerRefresh();
-          showToast(
-            language === "id"
-              ? "Semua data berhasil direset."
-              : "All data successfully reset.",
-            "info"
-          );
+          showToast(t("set_reset_success"), "info");
         } catch (e) {
-          showToast(
-            language === "id"
-              ? "Gagal mereset data: " + String(e)
-              : "Failed to reset data: " + String(e),
-            "error"
-          );
+          showToast(String(e), "error");
         }
       },
     });
   };
 
   return (
-    <div className="space-y-6 max-w-4xl pb-16">
-      <h2 className="text-3xl font-bold text-primary mb-6">{t("set_title")}</h2>
+    <div className="space-y-5 max-w-4xl pb-12">
+      <header>
+        <h2 className="font-display text-2xl font-semibold text-ink">
+          {t("set_title")}
+        </h2>
+      </header>
 
-      {/* Pendapatan Bulanan */}
-      <section className="bg-surface-container-lowest p-6 rounded-3xl shadow-sm border border-surface-container-high">
-        <h3 className="font-bold text-base mb-1 text-on-surface">{t("set_monthly_income")}</h3>
-        <p className="text-xs text-on-surface-variant mb-4">{t("set_income_desc")}</p>
-        <div className="flex items-center gap-2 max-w-sm">
-          <div className="relative flex-1">
-            <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-on-surface-variant">
-              Rp
-            </span>
-            <input
-              type="number"
-              value={income}
-              onChange={(e) => setIncome(e.target.value)}
-              className="w-full pl-9 pr-3 py-2.5 border rounded-xl bg-surface font-bold font-mono text-sm focus:outline-none focus:ring-2 focus:ring-primary/40"
-            />
-          </div>
-          <button
-            onClick={handleSaveIncome}
-            className="px-5 py-2.5 bg-primary text-on-primary rounded-xl text-sm font-bold whitespace-nowrap hover:bg-primary-container hover:text-on-primary-container transition-colors shadow-sm"
-          >
-            {t("form_save")}
-          </button>
-        </div>
-      </section>
-
-      {/* Reminder Harian */}
-      <section className="bg-surface-container-lowest p-6 rounded-3xl shadow-sm border border-surface-container-high">
-        <h3 className="font-bold text-base mb-1 text-on-surface">{t("set_reminder")}</h3>
-        <p className="text-xs text-on-surface-variant mb-4">{t("set_reminder_desc")}</p>
-        <div className="flex flex-col gap-4 max-w-sm">
-          <label className="flex items-center gap-3 cursor-pointer p-3 bg-surface rounded-2xl border border-surface-container-high hover:border-primary/50 transition-colors">
-            <input
-              type="checkbox"
-              checked={reminderEnabled}
-              onChange={(e) => setReminderEnabled(e.target.checked)}
-              className="w-5 h-5 rounded-md accent-primary"
-            />
-            <span className="font-bold text-sm text-on-surface">{t("set_reminder")}</span>
-          </label>
-          {reminderEnabled && (
-            <div className="flex items-center gap-3 p-3 bg-surface rounded-2xl border border-surface-container-high">
-              <span className="text-xs font-bold text-on-surface-variant">
-                {t("set_reminder_time")}
-              </span>
-              <input
-                type="time"
-                value={reminderTime}
-                onChange={(e) => setReminderTime(e.target.value)}
-                className="p-2 border rounded-xl bg-surface-container text-sm font-bold font-mono focus:outline-none focus:ring-2 focus:ring-primary/40 ml-auto"
-              />
-            </div>
-          )}
-          <button
-            onClick={handleSaveReminder}
-            className="px-5 py-2.5 bg-primary text-on-primary rounded-xl text-sm font-bold w-fit hover:bg-primary-container hover:text-on-primary-container transition-colors shadow-sm"
-          >
-            {t("form_save")}
-          </button>
-        </div>
-      </section>
-
-      {/* Bahasa: SEGMENTED TOGGLE */}
-      <section className="bg-surface-container-lowest p-6 rounded-3xl shadow-sm border border-surface-container-high">
-        <h3 className="font-bold text-base mb-1 text-on-surface">{t("set_language")}</h3>
-        <p className="text-xs text-on-surface-variant mb-4">
-          {language === "id"
-            ? "Pilih bahasa antarmuka aplikasi."
-            : "Choose the application interface language."}
-        </p>
-        <div className="inline-flex p-1.5 bg-surface-container rounded-2xl border border-surface-container-high">
-          <button
-            type="button"
-            onClick={() => handleSaveLanguage("id")}
-            className={`px-6 py-2.5 rounded-xl font-bold text-sm transition-all flex items-center gap-2 ${
-              language === "id"
-                ? "bg-primary text-on-primary shadow-sm"
-                : "text-on-surface-variant hover:text-on-surface"
-            }`}
-          >
-            <span>🇮🇩</span>
-            <span>Bahasa Indonesia</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => handleSaveLanguage("en")}
-            className={`px-6 py-2.5 rounded-xl font-bold text-sm transition-all flex items-center gap-2 ${
-              language === "en"
-                ? "bg-primary text-on-primary shadow-sm"
-                : "text-on-surface-variant hover:text-on-surface"
-            }`}
-          >
-            <span>🇬🇧</span>
-            <span>English</span>
-          </button>
-        </div>
-      </section>
-
-      {/* Model Ollama: DAFTAR KARTU RADIO */}
-      <section className="bg-surface-container-lowest p-6 rounded-3xl shadow-sm border border-surface-container-high">
-        <div className="flex justify-between items-center mb-1">
-          <h3 className="font-bold text-base text-on-surface">{t("set_ai_model")}</h3>
-          <button
-            type="button"
-            onClick={fetchModels}
-            className="text-xs font-bold text-primary flex items-center gap-1 hover:underline"
-          >
-            <span
-              className={`material-symbols-rounded text-sm ${isLoadingModels ? "animate-spin" : ""}`}
-            >
-              sync
-            </span>
-            Refresh Models
-          </button>
-        </div>
-        <p className="text-xs text-on-surface-variant mb-4">
-          {language === "id"
-            ? "Pilih model AI lokal yang aktif di Ollama untuk asisten chat dan saran keuangan."
-            : "Select the active local Ollama AI model for chat assistant and financial insights."}
-        </p>
-
-        {models.length === 0 ? (
-          <div className="p-6 rounded-2xl bg-surface-container border border-dashed border-surface-container-high text-center">
-            <span className="material-symbols-rounded text-3xl text-on-surface-variant/50 mb-1">
-              smart_toy
-            </span>
-            <p className="text-xs font-medium text-on-surface-variant">
-              {isLoadingModels
-                ? language === "id"
-                  ? "Sedang memindai model Ollama lokal..."
-                  : "Scanning local Ollama models..."
-                : language === "id"
-                ? "Tidak ada model ditemukan. Pastikan Ollama berjalan di http://localhost:11434."
-                : "No models found. Make sure Ollama is running at http://localhost:11434."}
+      {/* 2-Column Desktop Settings Surface */}
+      <div className="surface-card divide-y divide-hairline overflow-hidden">
+        {/* Row 1: Monthly Income */}
+        <section className="grid grid-cols-1 md:grid-cols-12 gap-4 p-5 items-start">
+          <div className="md:col-span-5">
+            <h3 className="text-sm font-semibold text-ink">
+              {t("set_monthly_income")}
+            </h3>
+            <p className="text-xs text-ink-muted mt-1 leading-relaxed">
+              {t("set_income_desc")}
             </p>
           </div>
-        ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            {models.map((m) => {
-              const isSelected = selectedModel === m;
-              return (
-                <button
-                  key={m}
-                  type="button"
-                  onClick={() => handleSelectModel(m)}
-                  className={`p-4 rounded-2xl border text-left flex items-center justify-between transition-all ${
-                    isSelected
-                      ? "bg-primary/5 border-2 border-primary shadow-sm scale-[1.01]"
-                      : "bg-surface-container hover:bg-surface-container-high border-surface-container-high"
-                  }`}
-                >
-                  <div className="flex items-center gap-3">
-                    <div
-                      className={`w-9 h-9 rounded-xl flex items-center justify-center ${
+          <div className="md:col-span-7 flex items-center gap-2 max-w-sm">
+            <div className="relative flex-1">
+              <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-medium text-ink-muted">
+                Rp
+              </span>
+              <input
+                type="text"
+                inputMode="numeric"
+                value={
+                  income
+                    ? parseInt(income.replace(/\D/g, "") || "0", 10).toLocaleString(
+                        "id-ID"
+                      )
+                    : ""
+                }
+                onChange={(e) => setIncome(e.target.value.replace(/\D/g, ""))}
+                className="w-full h-10 pl-9 pr-3 rounded-lg bg-subtle border border-hairline text-sm font-semibold num-tabular text-ink focus:outline-none focus:bg-card focus:border-accent"
+              />
+            </div>
+            <button
+              type="button"
+              onClick={handleSaveIncome}
+              className="h-10 px-4 rounded-lg bg-action text-action-ink hover:bg-action-hover text-xs font-semibold btn-press whitespace-nowrap"
+            >
+              {t("form_save")}
+            </button>
+          </div>
+        </section>
+
+        {/* Row 2: Daily Reminder */}
+        <section className="grid grid-cols-1 md:grid-cols-12 gap-4 p-5 items-start">
+          <div className="md:col-span-5">
+            <h3 className="text-sm font-semibold text-ink">
+              {t("set_reminder")}
+            </h3>
+            <p className="text-xs text-ink-muted mt-1 leading-relaxed">
+              {t("set_reminder_desc")}
+            </p>
+          </div>
+          <div className="md:col-span-7 space-y-3 max-w-sm">
+            <label className="flex items-center gap-2.5 cursor-pointer text-sm font-medium text-ink">
+              <input
+                type="checkbox"
+                checked={reminderEnabled}
+                onChange={(e) => setReminderEnabled(e.target.checked)}
+                className="w-4 h-4 rounded accent-accent"
+              />
+              <span>{t("set_reminder")}</span>
+            </label>
+
+            {reminderEnabled && (
+              <div className="flex items-center gap-3">
+                <span className="text-xs font-medium text-ink-secondary">
+                  {t("set_reminder_time")}
+                </span>
+                <input
+                  type="time"
+                  value={reminderTime}
+                  onChange={(e) => setReminderTime(e.target.value)}
+                  className="h-9 px-3 rounded-lg bg-subtle border border-hairline text-xs font-semibold num-tabular text-ink focus:outline-none focus:bg-card focus:border-accent"
+                />
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={handleSaveReminder}
+              className="h-9 px-4 rounded-lg border border-hairline bg-card hover:bg-hover text-xs font-semibold text-ink btn-press"
+            >
+              {t("form_save")}
+            </button>
+          </div>
+        </section>
+
+        {/* Row 3: Language */}
+        <section className="grid grid-cols-1 md:grid-cols-12 gap-4 p-5 items-start">
+          <div className="md:col-span-5">
+            <h3 className="text-sm font-semibold text-ink">
+              {t("set_language")}
+            </h3>
+            <p className="text-xs text-ink-muted mt-1 leading-relaxed">
+              {t("set_language_desc")}
+            </p>
+          </div>
+          <div className="md:col-span-7">
+            <div ref={langTabsRef} role="tablist" className="t-tabs">
+              <span
+                ref={langTabsPillRef}
+                className="t-tabs-pill"
+                aria-hidden="true"
+              />
+              <button
+                type="button"
+                role="tab"
+                aria-selected={language === "id"}
+                onClick={() => handleSaveLanguage("id")}
+                className="t-tab text-xs font-medium"
+              >
+                {t("set_language_id")}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={language === "en"}
+                onClick={() => handleSaveLanguage("en")}
+                className="t-tab text-xs font-medium"
+              >
+                {t("set_language_en")}
+              </button>
+            </div>
+          </div>
+        </section>
+
+        {/* Row 4: Ollama AI Model */}
+        <section className="grid grid-cols-1 md:grid-cols-12 gap-4 p-5 items-start">
+          <div className="md:col-span-5">
+            <h3 className="text-sm font-semibold text-ink">
+              {t("set_ai_model")}
+            </h3>
+            <p className="text-xs text-ink-muted mt-1 leading-relaxed">
+              {t("set_ai_model_desc")}
+            </p>
+            <button
+              type="button"
+              onClick={fetchModels}
+              disabled={isLoadingModels}
+              className="mt-2.5 text-xs font-medium text-accent hover:underline flex items-center gap-1 disabled:opacity-50"
+            >
+              <span
+                className={`material-symbols-rounded text-[15px] ${
+                  isLoadingModels ? "animate-spin" : ""
+                }`}
+              >
+                sync
+              </span>
+              <span>{t("set_refresh_models")}</span>
+            </button>
+          </div>
+          <div className="md:col-span-7">
+            {models.length === 0 ? (
+              <div className="p-4 rounded-lg bg-subtle border border-hairline text-xs text-ink-muted">
+                {isLoadingModels ? t("set_scanning_models") : t("set_no_models")}
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {models.map((m) => {
+                  const isSelected = selectedModel === m;
+                  return (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => handleSelectModel(m)}
+                      className={`w-full px-3.5 py-2.5 rounded-lg border text-left flex items-center justify-between btn-press ${
                         isSelected
-                          ? "bg-primary text-on-primary"
-                          : "bg-surface text-on-surface-variant"
+                          ? "bg-accent-subtle border-accent"
+                          : "bg-card border-hairline hover:bg-hover"
                       }`}
                     >
-                      <span className="material-symbols-rounded text-lg">smart_toy</span>
-                    </div>
-                    <div>
-                      <p className="font-bold text-sm text-on-surface">{m}</p>
-                      <p className="text-[11px] text-on-surface-variant">Ollama Local</p>
-                    </div>
-                  </div>
-
-                  <div
-                    className={`w-5 h-5 rounded-full border-2 flex items-center justify-center ${
-                      isSelected ? "border-primary bg-primary" : "border-surface-container-high"
-                    }`}
-                  >
-                    {isSelected && <div className="w-2 h-2 rounded-full bg-white" />}
-                  </div>
-                </button>
-              );
-            })}
+                      <div>
+                        <p className="text-xs font-semibold text-ink">{m}</p>
+                        <p className="text-[11px] text-ink-muted">
+                          {t("set_ollama_local_label")}
+                        </p>
+                      </div>
+                      <span
+                        className={`w-4 h-4 rounded-full border-2 flex items-center justify-center ${
+                          isSelected
+                            ? "border-accent bg-accent"
+                            : "border-strong"
+                        }`}
+                      >
+                        {isSelected && (
+                          <span className="w-1.5 h-1.5 rounded-full bg-white" />
+                        )}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
-        )}
-      </section>
+        </section>
 
-      {/* Danger Zone */}
-      <section className="bg-red-50 p-6 rounded-3xl shadow-sm border border-red-200 mt-12">
-        <h3 className="font-bold text-red-600 mb-2">{t("set_danger_zone")}</h3>
-        <p className="text-sm text-red-500 mb-4">{t("set_reset_desc")}</p>
-        <button
-          onClick={handleReset}
-          className="px-5 py-2.5 bg-red-600 hover:bg-red-700 text-white rounded-xl text-sm font-bold transition-colors shadow-sm"
-        >
-          {t("set_reset_data")}
-        </button>
-      </section>
+        {/* Row 5: Danger Zone */}
+        <section className="grid grid-cols-1 md:grid-cols-12 gap-4 p-5 items-start bg-danger-subtle/40">
+          <div className="md:col-span-5">
+            <h3 className="text-sm font-semibold text-danger">
+              {t("set_danger_zone")}
+            </h3>
+            <p className="text-xs text-ink-secondary mt-1 leading-relaxed">
+              {t("set_reset_desc")}
+            </p>
+          </div>
+          <div className="md:col-span-7 flex items-center">
+            <button
+              type="button"
+              onClick={handleReset}
+              className="h-10 px-4 rounded-lg bg-danger text-white hover:bg-danger/90 text-xs font-semibold btn-press"
+            >
+              {t("set_reset_data")}
+            </button>
+          </div>
+        </section>
+      </div>
     </div>
   );
 }

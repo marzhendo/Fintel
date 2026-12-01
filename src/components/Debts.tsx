@@ -2,51 +2,87 @@ import { useState, useEffect } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useTranslation } from "../useTranslation";
 import { useStore, Debt } from "../store";
+import {
+  formatDateLabel,
+  formatRupiah,
+  getLocalOffsetIso,
+  getLocalTodayIso,
+} from "../utils/formatters";
+import { usePresenceTransition, useSlidingTabs } from "../utils/motion";
+import { type ToastVariant } from "./Toast";
 
-export function Debts(props: any) {
-  const { showToast, openConfirm, closeConfirm } = props;
-  const { t } = useTranslation();
+interface DebtsProps {
+  showToast: (msg: string, variant?: ToastVariant, duration?: number) => void;
+  openConfirm: (opts: {
+    title: string;
+    description?: string;
+    confirmLabel?: string;
+    confirmVariant?: "danger" | "primary";
+    requireTyping?: string;
+    onConfirm: () => void;
+  }) => void;
+  closeConfirm: () => void;
+}
+
+export function Debts({ showToast, openConfirm, closeConfirm }: DebtsProps) {
+  const { t, language } = useTranslation();
   const { refreshFlag, triggerRefresh, accounts } = useStore();
 
   const [allDebts, setAllDebts] = useState<Debt[]>([]);
-  const [viewType, setViewType] = useState<"receivable" | "payable">("receivable");
+  const [viewType, setViewType] = useState<"receivable" | "payable">(
+    "receivable"
+  );
+  const [isAddModalOpen, setIsAddModalOpen] = useState(false);
 
-  // Form states
-  const [formType, setFormType] = useState<"receivable" | "payable">("receivable");
+  // Modal form states
+  const [formType, setFormType] = useState<"receivable" | "payable">(
+    "receivable"
+  );
   const [name, setName] = useState("");
   const [amount, setAmount] = useState("");
   const [description, setDescription] = useState("");
   const [dueDate, setDueDate] = useState("");
-  const [dueMode, setDueMode] = useState<"today" | "tomorrow" | "1week" | "custom" | "none">("none");
-  const [selectedAccountId, setSelectedAccountId] = useState<number | null>(null);
+  const [dueMode, setDueMode] = useState<
+    "today" | "tomorrow" | "1week" | "custom" | "none"
+  >("none");
+  const [selectedAccountId, setSelectedAccountId] = useState<number | null>(
+    null
+  );
+
+  const { containerRef: viewTabsRef, pillRef: viewTabsPillRef } =
+    useSlidingTabs(viewType, language);
+
+  const addModalPresence = usePresenceTransition(
+    isAddModalOpen,
+    "--modal-close-dur",
+    150
+  );
+
+  const dailyAccounts = accounts.filter((a) => !a.is_archived && !a.is_savings);
 
   useEffect(() => {
-    if (accounts.length > 0 && selectedAccountId === null) {
-      const def = accounts.find((a) => a.is_default && !a.is_archived) || accounts.find((a) => !a.is_archived);
+    if (dailyAccounts.length > 0 && selectedAccountId === null) {
+      const def =
+        dailyAccounts.find((a) => a.is_default) ?? dailyAccounts[0] ?? null;
       if (def) setSelectedAccountId(def.id);
     }
   }, [accounts, selectedAccountId]);
 
-  const formatDate = (offsetDays: number) => {
-    const d = new Date();
-    d.setDate(d.getDate() + offsetDays);
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-  };
-
-  const handleDueChipClick = (mode: "today" | "tomorrow" | "1week" | "custom") => {
-    setDueMode(mode);
-    if (mode === "today") {
-      setDueDate(formatDate(0));
-    } else if (mode === "tomorrow") {
-      setDueDate(formatDate(1));
-    } else if (mode === "1week") {
-      setDueDate(formatDate(7));
-    }
-  };
+  useEffect(() => {
+    if (!isAddModalOpen) return;
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setIsAddModalOpen(false);
+    };
+    window.addEventListener("keydown", handleKey);
+    return () => window.removeEventListener("keydown", handleKey);
+  }, [isAddModalOpen]);
 
   const fetchDebts = async () => {
     try {
-      const data = await invoke<Debt[]>("list_debts", { filterType: null, filterStatus: null });
+      const data = await invoke<Debt[]>("list_debts", {
+        filterType: null,
+        filterStatus: null,
+      });
       setAllDebts(data);
     } catch (e) {
       showToast(String(e), "error");
@@ -55,28 +91,45 @@ export function Debts(props: any) {
 
   useEffect(() => {
     fetchDebts();
-  }, [viewType, refreshFlag]);
+  }, [refreshFlag]);
+
+  const openAddModal = () => {
+    setFormType(viewType);
+    setName("");
+    setAmount("");
+    setDescription("");
+    setDueDate("");
+    setDueMode("none");
+    setIsAddModalOpen(true);
+  };
+
+  const handleDueChipClick = (
+    mode: "today" | "tomorrow" | "1week" | "custom"
+  ) => {
+    setDueMode(mode);
+    if (mode === "today") setDueDate(getLocalTodayIso());
+    else if (mode === "tomorrow") setDueDate(getLocalOffsetIso(1));
+    else if (mode === "1week") setDueDate(getLocalOffsetIso(7));
+  };
 
   const handleAddDebt = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name || !amount) return;
+    const numericAmount = parseInt(amount.replace(/\D/g, ""), 10) || 0;
+    if (!name.trim() || numericAmount <= 0) return;
 
     try {
       await invoke("create_debt", {
         type: formType,
-        counterpartyName: name,
-        amount: parseInt(amount, 10),
-        description: description || null,
+        counterpartyName: name.trim(),
+        amount: numericAmount,
+        description: description.trim() || null,
         dueDate: dueDate || null,
         accountId: selectedAccountId,
       });
-      setName("");
-      setAmount("");
-      setDescription("");
-      setDueDate("");
-      setDueMode("none");
+      setIsAddModalOpen(false);
+      setViewType(formType);
       triggerRefresh();
-      showToast("Berhasil ditambahkan", "success");
+      showToast(t("debts_added_toast"), "success");
     } catch (e) {
       showToast(String(e), "error");
     }
@@ -85,16 +138,15 @@ export function Debts(props: any) {
   const handleMarkPaid = (id: number, counterparty: string) => {
     openConfirm({
       title: t("debts_confirm_paid_title"),
-      description: t("debts_confirm_paid_desc") + " (" + counterparty + ")",
+      description: `${t("debts_confirm_paid_desc")} (${counterparty})`,
       confirmLabel: t("debts_mark_paid"),
       confirmVariant: "primary",
-      requireTyping: undefined,
       onConfirm: async () => {
         closeConfirm();
         try {
           await invoke("mark_debt_paid", { id, accountId: selectedAccountId });
           triggerRefresh();
-          showToast("Berhasil dilunasi", "success");
+          showToast(t("debts_paid_toast"), "success");
         } catch (e) {
           showToast(String(e), "error");
         }
@@ -102,7 +154,17 @@ export function Debts(props: any) {
     });
   };
 
-  const displayedDebts = allDebts.filter((d) => d.type === viewType);
+  const todayIso = getLocalTodayIso();
+  const soonIso = getLocalOffsetIso(3);
+
+  const displayedDebts = allDebts
+    .filter((d) => d.type === viewType)
+    .sort((a, b) => {
+      if (a.status !== b.status) return a.status === "unpaid" ? -1 : 1;
+      if (a.due_date && b.due_date) return a.due_date.localeCompare(b.due_date);
+      return b.id - a.id;
+    });
+
   const totalReceivable = allDebts
     .filter((d) => d.type === "receivable" && d.status === "unpaid")
     .reduce((acc, d) => acc + d.amount, 0);
@@ -111,332 +173,390 @@ export function Debts(props: any) {
     .reduce((acc, d) => acc + d.amount, 0);
 
   return (
-    <div className="space-y-6">
-      {/* Summary Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-8">
-        <div className="bg-blue-50/80 rounded-3xl shadow-sm p-6 relative overflow-hidden border border-blue-100">
-          <div className="absolute top-6 right-6 w-12 h-12 rounded-2xl bg-blue-100 flex items-center justify-center">
-            <span className="material-symbols-rounded text-blue-700 text-2xl">arrow_upward</span>
-          </div>
-          <h3 className="text-sm font-bold text-blue-800 uppercase tracking-wider mb-2">
-            {t("debts_receivable")} ({t("debts_status_unpaid")})
-          </h3>
-          <p className="text-3xl font-black text-blue-950 font-mono">
-            Rp {totalReceivable.toLocaleString("id-ID")}
+    <div className="space-y-5 pb-12">
+      {/* Header */}
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="font-display text-2xl font-semibold text-ink">
+          {t("nav_debts")}
+        </h2>
+        <button
+          type="button"
+          onClick={openAddModal}
+          className="h-10 px-4 rounded-lg bg-action text-action-ink hover:bg-action-hover text-xs font-semibold flex items-center gap-1.5 btn-press"
+        >
+          <span className="material-symbols-rounded text-[17px]">add</span>
+          <span>{t("debts_add_btn").replace(/^\+\s*/, "")}</span>
+        </button>
+      </header>
+
+      {/* Compact 2-Col KPI Strip */}
+      <section className="surface-card grid grid-cols-1 sm:grid-cols-2 divide-y sm:divide-y-0 sm:divide-x divide-hairline overflow-hidden">
+        <div className="p-4">
+          <p className="text-xs font-medium text-ink-muted">
+            {t("debts_receivable")} · {t("debts_status_unpaid")}
+          </p>
+          <p className="font-display text-2xl font-bold text-ink num-tabular mt-1">
+            {formatRupiah(totalReceivable)}
           </p>
         </div>
-
-        <div className="bg-rose-50/80 rounded-3xl shadow-sm p-6 relative overflow-hidden border border-rose-100">
-          <div className="absolute top-6 right-6 w-12 h-12 rounded-2xl bg-rose-100 flex items-center justify-center">
-            <span className="material-symbols-rounded text-rose-700 text-2xl">arrow_downward</span>
-          </div>
-          <h3 className="text-sm font-bold text-rose-800 uppercase tracking-wider mb-2">
-            {t("debts_payable")} ({t("debts_status_unpaid")})
-          </h3>
-          <p className="text-3xl font-black text-rose-950 font-mono">
-            Rp {totalPayable.toLocaleString("id-ID")}
+        <div className="p-4">
+          <p className="text-xs font-medium text-ink-muted">
+            {t("debts_payable")} · {t("debts_status_unpaid")}
+          </p>
+          <p className="font-display text-2xl font-bold text-ink num-tabular mt-1">
+            {formatRupiah(totalPayable)}
           </p>
         </div>
-      </div>
+      </section>
 
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-2">
-        <h2 className="text-3xl font-bold text-primary">{t("nav_debts")}</h2>
-
-        {/* View Filter: Segmented Button */}
-        <div className="inline-flex p-1 bg-surface-container rounded-2xl border border-surface-container-high self-start sm:self-auto">
+      {/* Sliding Filter Tabs */}
+      <div className="flex items-center justify-between">
+        <div ref={viewTabsRef} role="tablist" className="t-tabs">
+          <span
+            ref={viewTabsPillRef}
+            className="t-tabs-pill"
+            aria-hidden="true"
+          />
           <button
             type="button"
+            role="tab"
+            aria-selected={viewType === "receivable"}
             onClick={() => setViewType("receivable")}
-            className={`flex items-center gap-2 px-5 py-2 rounded-xl font-bold text-sm transition-all ${
-              viewType === "receivable"
-                ? "bg-blue-600 text-white shadow-sm"
-                : "text-on-surface-variant hover:text-on-surface"
-            }`}
+            className="t-tab text-xs font-medium"
           >
-            <span className="material-symbols-rounded text-base">arrow_upward</span>
             {t("debts_receivable")}
           </button>
           <button
             type="button"
+            role="tab"
+            aria-selected={viewType === "payable"}
             onClick={() => setViewType("payable")}
-            className={`flex items-center gap-2 px-5 py-2 rounded-xl font-bold text-sm transition-all ${
-              viewType === "payable"
-                ? "bg-rose-600 text-white shadow-sm"
-                : "text-on-surface-variant hover:text-on-surface"
-            }`}
+            className="t-tab text-xs font-medium"
           >
-            <span className="material-symbols-rounded text-base">arrow_downward</span>
             {t("debts_payable")}
           </button>
         </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* List of Debts */}
-        <div className="lg:col-span-2 space-y-4">
-          {displayedDebts.length === 0 ? (
-            <div className="p-12 text-center text-on-surface-variant bg-surface-container-lowest rounded-3xl border border-surface-container-high shadow-sm">
-              <span className="material-symbols-rounded text-4xl mb-2 text-on-surface-variant/50">
-                account_balance_wallet
-              </span>
-              <p className="font-medium text-sm">{t("debts_empty")}</p>
-            </div>
-          ) : (
-            displayedDebts.map((d) => (
-              <div
-                key={d.id}
-                className="bg-surface-container-lowest p-5 rounded-2xl shadow-sm border border-surface-container-high flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:shadow-md transition-shadow"
-              >
-                <div>
-                  <div className="flex items-center gap-2 mb-1.5">
-                    <h3 className="font-bold text-base text-on-surface">{d.counterparty_name}</h3>
+      {/* Full-Width Clean List */}
+      <section className="surface-card overflow-hidden">
+        {displayedDebts.length === 0 ? (
+          <div className="py-14 px-6 text-center space-y-2">
+            <span className="material-symbols-rounded text-3xl text-ink-muted/60">
+              account_balance_wallet
+            </span>
+            <p className="text-sm font-medium text-ink-secondary">
+              {t("debts_empty")}
+            </p>
+          </div>
+        ) : (
+          <div className="divide-y divide-hairline">
+            {displayedDebts.map((d) => {
+              const isUnpaid = d.status === "unpaid";
+              const isOverdue =
+                isUnpaid && Boolean(d.due_date && d.due_date < todayIso);
+              const isDueSoon =
+                isUnpaid &&
+                !isOverdue &&
+                Boolean(d.due_date && d.due_date <= soonIso);
+
+              return (
+                <div
+                  key={d.id}
+                  className="px-4 py-3.5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-4 hover:bg-hover/40 transition-colors"
+                >
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm font-semibold text-ink">
+                        {d.counterparty_name}
+                      </span>
+                      <span
+                        className={`text-[10px] font-semibold px-1.5 py-0.5 rounded ${
+                          isUnpaid
+                            ? "bg-warning-subtle text-warning"
+                            : "bg-positive-subtle text-positive"
+                        }`}
+                      >
+                        {isUnpaid
+                          ? t("debts_status_unpaid")
+                          : t("debts_status_paid")}
+                      </span>
+                      {isOverdue && (
+                        <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-danger-subtle text-danger">
+                          {t("debts_overdue_badge")}
+                        </span>
+                      )}
+                      {isDueSoon && (
+                        <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-warning-subtle text-warning">
+                          {t("debts_due_soon_badge")}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-ink-muted">
+                      {d.description && <span>{d.description}</span>}
+                      {d.description && d.due_date && <span>·</span>}
+                      {d.due_date && (
+                        <span
+                          className={`num-tabular ${
+                            isOverdue ? "text-danger font-medium" : ""
+                          }`}
+                        >
+                          {t("debts_due_label", {
+                            date: formatDateLabel(d.due_date, language),
+                          })}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-3 shrink-0">
                     <span
-                      className={`px-2.5 py-0.5 text-xs font-bold rounded-full ${
-                        d.status === "paid"
-                          ? "bg-emerald-100 text-emerald-700"
-                          : "bg-amber-100 text-amber-700"
+                      className={`text-sm font-bold num-tabular ${
+                        isUnpaid ? "text-ink" : "text-ink-muted line-through"
                       }`}
                     >
-                      {d.status === "paid" ? t("debts_status_paid") : t("debts_status_unpaid")}
+                      {formatRupiah(d.amount)}
                     </span>
+                    {isUnpaid && (
+                      <button
+                        type="button"
+                        onClick={() => handleMarkPaid(d.id, d.counterparty_name)}
+                        className="h-9 px-3 rounded-lg border border-hairline bg-card hover:bg-hover text-xs font-semibold text-ink whitespace-nowrap btn-press"
+                      >
+                        {t("debts_mark_paid")}
+                      </button>
+                    )}
                   </div>
-                  <p className="text-2xl font-black font-mono text-primary mb-1">
-                    Rp {d.amount.toLocaleString("id-ID")}
-                  </p>
-                  {d.description && (
-                    <p className="text-xs text-on-surface-variant">{d.description}</p>
-                  )}
-                  {d.due_date && (
-                    <p className="text-xs font-bold text-rose-500 mt-2 flex items-center gap-1">
-                      <span className="material-symbols-rounded text-xs">event</span>
-                      Due: {d.due_date}
-                    </p>
-                  )}
                 </div>
-                {d.status === "unpaid" && (
-                  <button
-                    onClick={() => handleMarkPaid(d.id, d.counterparty_name)}
-                    className="px-4 py-2 bg-primary/10 hover:bg-primary/20 text-primary font-bold text-xs rounded-xl transition-colors whitespace-nowrap self-start sm:self-center"
-                  >
-                    {t("debts_mark_paid")}
-                  </button>
-                )}
-              </div>
-            ))
-          )}
-        </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
 
-        {/* Add Debt Form with Segmented Type & Chips */}
-        <div className="bg-surface-container-lowest p-6 rounded-3xl shadow-sm border border-surface-container-high h-fit">
-          <h3 className="font-bold text-lg mb-4 text-on-surface">{t("debts_add_new")}</h3>
-          <form onSubmit={handleAddDebt} className="space-y-4">
-            {/* Segmented Jenis in Form */}
-            <div>
-              <label className="block text-xs font-bold text-on-surface-variant uppercase tracking-wider mb-1.5">
-                {t("form_type")}
-              </label>
-              <div className="grid grid-cols-2 gap-2 p-1 bg-surface-container rounded-xl">
+      {/* Add Debt / Receivable Modal */}
+      {addModalPresence.shouldRender && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="add-debt-title"
+          className={`t-modal-backdrop ${addModalPresence.stateClass} fixed inset-0 z-50 flex items-center justify-center p-4 overflow-y-auto`}
+          style={{ backgroundColor: "var(--backdrop-scrim)" }}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setIsAddModalOpen(false);
+          }}
+        >
+          <div
+            className={`t-modal ${addModalPresence.stateClass} surface-overlay w-full max-w-md my-auto overflow-hidden`}
+          >
+            <div className="px-5 py-4 border-b border-hairline flex items-center justify-between">
+              <h3
+                id="add-debt-title"
+                className="font-display text-lg font-semibold text-ink"
+              >
+                {t("debts_modal_title")}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setIsAddModalOpen(false)}
+                aria-label={t("form_cancel")}
+                className="hit-target-40 w-8 h-8 rounded-lg flex items-center justify-center text-ink-muted hover:text-ink hover:bg-hover btn-press"
+              >
+                <span className="material-symbols-rounded text-[20px]">
+                  close
+                </span>
+              </button>
+            </div>
+
+            <form
+              onSubmit={handleAddDebt}
+              className="p-5 space-y-4 max-h-[82vh] overflow-y-auto"
+            >
+              {/* Type Toggle */}
+              <div className="grid grid-cols-2 p-0.5 bg-hover rounded-lg gap-1">
                 <button
                   type="button"
                   onClick={() => setFormType("receivable")}
-                  className={`flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-bold transition-all ${
+                  className={`h-9 rounded-md text-xs font-medium transition-colors ${
                     formType === "receivable"
-                      ? "bg-blue-600 text-white shadow-sm"
-                      : "text-on-surface-variant hover:bg-surface-container-high"
+                      ? "bg-card text-ink font-semibold shadow-xs"
+                      : "text-ink-secondary hover:text-ink"
                   }`}
                 >
-                  <span className="material-symbols-rounded text-sm">arrow_upward</span>
                   {t("debts_receivable")}
                 </button>
                 <button
                   type="button"
                   onClick={() => setFormType("payable")}
-                  className={`flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-bold transition-all ${
+                  className={`h-9 rounded-md text-xs font-medium transition-colors ${
                     formType === "payable"
-                      ? "bg-rose-600 text-white shadow-sm"
-                      : "text-on-surface-variant hover:bg-surface-container-high"
+                      ? "bg-card text-ink font-semibold shadow-xs"
+                      : "text-ink-secondary hover:text-ink"
                   }`}
                 >
-                  <span className="material-symbols-rounded text-sm">arrow_downward</span>
                   {t("debts_payable")}
                 </button>
               </div>
-            </div>
 
-            {/* Nama Orang */}
-            <div>
-              <label className="block text-xs font-bold text-on-surface-variant uppercase tracking-wider mb-1.5">
-                {t("debts_counterparty")}
-              </label>
-              <input
-                type="text"
-                required
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="Misal: Andi, Budi..."
-                className="w-full p-2.5 border rounded-xl bg-surface text-sm focus:outline-none focus:ring-2 focus:ring-primary/40"
-              />
-            </div>
-
-            {/* Nominal */}
-            <div>
-              <label className="block text-xs font-bold text-on-surface-variant uppercase tracking-wider mb-1.5">
-                {t("debts_amount")}
-              </label>
-              <div className="relative">
-                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-on-surface-variant">
-                  Rp
-                </span>
+              {/* Counterparty */}
+              <div className="space-y-1.5">
+                <label className="block text-xs font-medium text-ink-secondary">
+                  {t("debts_counterparty")}
+                </label>
                 <input
-                  type="number"
+                  type="text"
                   required
-                  min="1"
-                  value={amount}
-                  onChange={(e) => setAmount(e.target.value)}
-                  placeholder="0"
-                  className="w-full pl-9 pr-3 py-2.5 border rounded-xl bg-surface text-sm font-bold font-mono focus:outline-none focus:ring-2 focus:ring-primary/40"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder={t("debts_counterparty_placeholder")}
+                  className="w-full h-10 px-3 rounded-lg bg-subtle border border-hairline text-sm text-ink focus:outline-none focus:bg-card focus:border-accent"
                 />
               </div>
-            </div>
 
-            {/* Pilihan Akun / Dompet */}
-            {accounts.length > 0 && (
-              <div>
-                <label className="block text-xs font-bold text-on-surface-variant uppercase tracking-wider mb-1.5">
-                  {t("form_account")}
+              {/* Amount */}
+              <div className="space-y-1.5">
+                <label className="block text-xs font-medium text-ink-secondary">
+                  {t("debts_amount")}
                 </label>
-                <div className="flex flex-wrap gap-1.5">
-                  {accounts
-                    .filter((a) => !a.is_archived || a.id === selectedAccountId)
-                    .map((acc) => {
+                <div className="relative">
+                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-medium text-ink-muted">
+                    Rp
+                  </span>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    required
+                    value={
+                      amount
+                        ? parseInt(amount.replace(/\D/g, "") || "0", 10).toLocaleString(
+                            "id-ID"
+                          )
+                        : ""
+                    }
+                    onChange={(e) => setAmount(e.target.value.replace(/\D/g, ""))}
+                    placeholder="0"
+                    className="w-full h-10 pl-9 pr-3 rounded-lg bg-subtle border border-hairline text-sm font-semibold num-tabular text-ink focus:outline-none focus:bg-card focus:border-accent"
+                  />
+                </div>
+              </div>
+
+              {/* Account */}
+              {dailyAccounts.length > 0 && (
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-medium text-ink-secondary">
+                    {t("form_account")}
+                  </label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {dailyAccounts.map((acc) => {
                       const isSelected = selectedAccountId === acc.id;
                       return (
                         <button
                           key={acc.id}
                           type="button"
                           onClick={() => setSelectedAccountId(acc.id)}
-                          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
+                          className={`h-9 px-3 rounded-lg border text-xs font-medium flex items-center gap-1.5 btn-press ${
                             isSelected
-                              ? "bg-primary text-on-primary shadow-sm"
-                              : "bg-surface-container hover:bg-surface-container-high text-on-surface"
+                              ? "bg-accent-subtle border-accent text-ink font-semibold"
+                              : "bg-card border-hairline text-ink hover:bg-hover"
                           }`}
                         >
-                          <span className="material-symbols-rounded text-sm">{acc.icon || "account_balance"}</span>
                           <span>{acc.name}</span>
-                          <span
-                            className={`text-[10px] font-mono font-medium ${
-                              isSelected ? "text-on-primary/80" : "text-on-surface-variant"
-                            }`}
-                          >
-                            (Rp {acc.current_balance.toLocaleString("id-ID")})
+                          <span className="text-[11px] text-ink-muted num-tabular">
+                            {formatRupiah(acc.current_balance)}
                           </span>
                         </button>
                       );
                     })}
+                  </div>
                 </div>
-              </div>
-            )}
+              )}
 
-            {/* Jatuh Tempo (Due Date Chips) */}
-            <div>
-              <div className="flex justify-between items-center mb-1.5">
-                <label className="block text-xs font-bold text-on-surface-variant uppercase tracking-wider">
-                  {t("debts_due_date")}
-                </label>
-                {dueDate && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDueDate("");
-                      setDueMode("none");
-                    }}
-                    className="text-[11px] text-rose-500 font-bold hover:underline"
-                  >
-                    Clear
-                  </button>
+              {/* Due Date */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-medium text-ink-secondary">
+                    {t("debts_due_date")}
+                  </label>
+                  {dueDate && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDueDate("");
+                        setDueMode("none");
+                      }}
+                      className="text-[11px] font-medium text-danger hover:underline"
+                    >
+                      {t("action_clear")}
+                    </button>
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {(
+                    [
+                      { id: "today", label: t("debts_due_today") },
+                      { id: "tomorrow", label: t("debts_due_tomorrow") },
+                      { id: "1week", label: t("debts_due_1week") },
+                      { id: "custom", label: t("debts_due_pick") },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => handleDueChipClick(opt.id)}
+                      className={`h-8 px-2.5 rounded-md border text-xs font-medium btn-press ${
+                        dueMode === opt.id
+                          ? "bg-accent-subtle border-accent text-accent font-semibold"
+                          : "bg-card border-hairline text-ink-secondary hover:bg-hover"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+                {dueMode === "custom" && (
+                  <input
+                    type="date"
+                    value={dueDate}
+                    onChange={(e) => setDueDate(e.target.value)}
+                    className="w-full h-9 px-3 rounded-lg bg-subtle border border-hairline text-xs num-tabular text-ink focus:outline-none focus:bg-card focus:border-accent mt-1.5"
+                  />
                 )}
               </div>
-              <div className="flex flex-wrap gap-1.5 mb-2">
-                <button
-                  type="button"
-                  onClick={() => handleDueChipClick("today")}
-                  className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all ${
-                    dueMode === "today"
-                      ? "bg-primary text-on-primary shadow-sm"
-                      : "bg-surface-container hover:bg-surface-container-high text-on-surface"
-                  }`}
-                >
-                  {t("debts_due_today")}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleDueChipClick("tomorrow")}
-                  className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all ${
-                    dueMode === "tomorrow"
-                      ? "bg-primary text-on-primary shadow-sm"
-                      : "bg-surface-container hover:bg-surface-container-high text-on-surface"
-                  }`}
-                >
-                  {t("debts_due_tomorrow")}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleDueChipClick("1week")}
-                  className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all ${
-                    dueMode === "1week"
-                      ? "bg-primary text-on-primary shadow-sm"
-                      : "bg-surface-container hover:bg-surface-container-high text-on-surface"
-                  }`}
-                >
-                  {t("debts_due_1week")}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleDueChipClick("custom")}
-                  className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all flex items-center gap-1 ${
-                    dueMode === "custom"
-                      ? "bg-primary text-on-primary shadow-sm"
-                      : "bg-surface-container hover:bg-surface-container-high text-on-surface"
-                  }`}
-                >
-                  <span className="material-symbols-rounded text-xs">event</span>
-                  {t("debts_due_pick")}
-                </button>
+
+              {/* Description */}
+              <div className="space-y-1.5">
+                <label className="block text-xs font-medium text-ink-secondary">
+                  {t("debts_description")}
+                </label>
+                <input
+                  type="text"
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  placeholder={t("debts_description_placeholder")}
+                  className="w-full h-10 px-3 rounded-lg bg-subtle border border-hairline text-sm text-ink focus:outline-none focus:bg-card focus:border-accent"
+                />
               </div>
 
-              {dueMode === "custom" && (
-                <input
-                  type="date"
-                  value={dueDate}
-                  onChange={(e) => setDueDate(e.target.value)}
-                  className="w-full p-2 border rounded-xl bg-surface text-xs focus:outline-none focus:ring-2 focus:ring-primary/40 mt-1"
-                />
-              )}
-            </div>
-
-            {/* Catatan */}
-            <div>
-              <label className="block text-xs font-bold text-on-surface-variant uppercase tracking-wider mb-1.5">
-                {t("debts_description")}
-              </label>
-              <input
-                type="text"
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                placeholder="Misal: Talangin beli buku..."
-                className="w-full p-2.5 border rounded-xl bg-surface text-sm focus:outline-none focus:ring-2 focus:ring-primary/40"
-              />
-            </div>
-
-            <button
-              type="submit"
-              className="w-full py-3 bg-primary text-on-primary font-bold rounded-xl mt-3 hover:bg-primary-container hover:text-on-primary-container shadow-sm active:scale-98 transition-all"
-            >
-              {t("form_save")}
-            </button>
-          </form>
+              <div className="pt-4 border-t border-hairline flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setIsAddModalOpen(false)}
+                  className="h-10 px-4 rounded-lg border border-hairline bg-card hover:bg-hover text-xs font-medium text-ink-secondary hover:text-ink btn-press"
+                >
+                  {t("form_cancel")}
+                </button>
+                <button
+                  type="submit"
+                  className="h-10 px-5 rounded-lg bg-action text-action-ink hover:bg-action-hover text-xs font-semibold btn-press"
+                >
+                  {t("form_save")}
+                </button>
+              </div>
+            </form>
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }

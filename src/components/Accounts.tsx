@@ -2,48 +2,57 @@ import React, { useState, useEffect } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useTranslation } from "../useTranslation";
 import { useStore, Account } from "../store";
+import { formatRupiah } from "../utils/formatters";
+import { usePresenceTransition } from "../utils/motion";
 import { ConfirmationModal } from "./ConfirmationModal";
 import { TransferModal } from "./TransferModal";
 
 interface AccountsProps {
-  showToast: (msg: string, type?: "success" | "error" | "warning") => void;
+  showToast: (
+    msg: string,
+    type?: "success" | "error" | "warning" | "info"
+  ) => void;
   onCreateGoalRequested?: () => void;
 }
 
 const QUICK_NAMES = [
-  { name: "BCA", type: "bank" as const, color: "#2563EB", icon: "account_balance" },
-  { name: "BRI", type: "bank" as const, color: "#1D4ED8", icon: "account_balance" },
-  { name: "BNI", type: "bank" as const, color: "#F97316", icon: "account_balance" },
-  { name: "Mandiri", type: "bank" as const, color: "#0284C7", icon: "account_balance" },
-  { name: "SeaBank", type: "bank" as const, color: "#EA580C", icon: "account_balance" },
-  { name: "GoPay", type: "ewallet" as const, color: "#06B6D4", icon: "smartphone" },
-  { name: "OVO", type: "ewallet" as const, color: "#7C3AED", icon: "smartphone" },
-  { name: "DANA", type: "ewallet" as const, color: "#3B82F6", icon: "smartphone" },
-  { name: "ShopeePay", type: "ewallet" as const, color: "#EE4D2D", icon: "smartphone" },
+  { name: "BCA", type: "bank" as const, icon: "account_balance" },
+  { name: "BRI", type: "bank" as const, icon: "account_balance" },
+  { name: "BNI", type: "bank" as const, icon: "account_balance" },
+  { name: "Mandiri", type: "bank" as const, icon: "account_balance" },
+  { name: "SeaBank", type: "bank" as const, icon: "account_balance" },
+  { name: "GoPay", type: "ewallet" as const, icon: "smartphone" },
+  { name: "OVO", type: "ewallet" as const, icon: "smartphone" },
+  { name: "DANA", type: "ewallet" as const, icon: "smartphone" },
+  { name: "ShopeePay", type: "ewallet" as const, icon: "smartphone" },
 ];
 
-const QUICK_AMOUNTS = [0, 50000, 100000, 500000, 1000000, 2000000, 5000000];
+const QUICK_AMOUNTS = [0, 50000, 100000, 500000, 1000000, 5000000];
 
-export const Accounts: React.FC<AccountsProps> = ({ showToast, onCreateGoalRequested }) => {
-  const { t } = useTranslation();
-  const { accounts, setAccounts, savingGoals, triggerRefresh, refreshFlag } = useStore();
+export const Accounts: React.FC<AccountsProps> = ({
+  showToast,
+  onCreateGoalRequested,
+}) => {
+  const { t, language } = useTranslation();
+  const { accounts, setAccounts, savingGoals, triggerRefresh, refreshFlag } =
+    useStore();
 
   const [isLoading, setIsLoading] = useState(false);
-  const [showAddModal, setShowAddModal] = useState(false);
+  const [modalMode, setModalMode] = useState<"add" | "edit" | null>(null);
   const [editingAccount, setEditingAccount] = useState<Account | null>(null);
   const [isTransferModalOpen, setIsTransferModalOpen] = useState(false);
-  const [transferDefaultSourceId, setTransferDefaultSourceId] = useState<number | null>(null);
+  const [transferDefaultSourceId, setTransferDefaultSourceId] = useState<
+    number | null
+  >(null);
 
-  // Form states for Add / Edit
   const [formName, setFormName] = useState("");
   const [formType, setFormType] = useState<"cash" | "bank" | "ewallet">("bank");
   const [formIsSavings, setFormIsSavings] = useState(false);
   const [formOpeningBalance, setFormOpeningBalance] = useState<number>(0);
   const [formIcon, setFormIcon] = useState("account_balance");
-  const [formColor, setFormColor] = useState("#10B981");
+  const [formColor, setFormColor] = useState("#2563EB");
   const [formIsDefault, setFormIsDefault] = useState(false);
 
-  // Confirmation Modal states
   const [confirmState, setConfirmState] = useState<{
     isOpen: boolean;
     title: string;
@@ -57,13 +66,21 @@ export const Accounts: React.FC<AccountsProps> = ({ showToast, onCreateGoalReque
     onConfirm: () => {},
   });
 
+  const modalPresence = usePresenceTransition(
+    modalMode !== null,
+    "--modal-close-dur",
+    150
+  );
+
   const loadAccounts = async () => {
     setIsLoading(true);
     try {
-      const data: Account[] = await invoke("list_accounts", { includeArchived: true });
+      const data: Account[] = await invoke("list_accounts", {
+        includeArchived: true,
+      });
       setAccounts(data);
     } catch (e) {
-      showToast("Gagal memuat akun: " + String(e), "error");
+      showToast(String(e), "error");
     } finally {
       setIsLoading(false);
     }
@@ -73,62 +90,54 @@ export const Accounts: React.FC<AccountsProps> = ({ showToast, onCreateGoalReque
     loadAccounts();
   }, [refreshFlag]);
 
+  useEffect(() => {
+    if (!modalMode) return;
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") closeFormModal();
+    };
+    window.addEventListener("keydown", handleKey);
+    return () => window.removeEventListener("keydown", handleKey);
+  }, [modalMode]);
+
+  const closeFormModal = () => {
+    setModalMode(null);
+    setEditingAccount(null);
+  };
+
   const openAddModal = () => {
+    setEditingAccount(null);
     setFormName("");
     setFormType("bank");
     setFormIsSavings(false);
     setFormOpeningBalance(0);
     setFormIcon("account_balance");
-    setFormColor("#3B82F6");
+    setFormColor("#2563EB");
     setFormIsDefault(accounts.length === 0);
-    setShowAddModal(true);
+    setModalMode("add");
   };
 
   const openEditModal = (acc: Account) => {
     setEditingAccount(acc);
     setFormName(acc.name);
     setFormType(
-      acc.account_type === "cash" || acc.account_type === "bank" || acc.account_type === "ewallet"
-        ? (acc.account_type as any)
+      acc.account_type === "cash" ||
+        acc.account_type === "bank" ||
+        acc.account_type === "ewallet"
+        ? acc.account_type
         : "bank"
     );
     setFormIsSavings(acc.is_savings);
     setFormOpeningBalance(acc.opening_balance);
     setFormIcon(acc.icon || "account_balance");
-    setFormColor(acc.color || "#10B981");
+    setFormColor(acc.color || "#2563EB");
     setFormIsDefault(acc.is_default);
+    setModalMode("edit");
   };
 
   const handleSelectQuickName = (item: (typeof QUICK_NAMES)[0]) => {
     setFormName(item.name);
     setFormType(item.type);
-    setFormColor(item.color);
     setFormIcon(item.icon);
-  };
-
-  const handleSaveAdd = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!formName.trim()) {
-      showToast(t("acc_name") + " tidak boleh kosong", "warning");
-      return;
-    }
-
-    try {
-      await invoke("create_account", {
-        name: formName.trim(),
-        accountType: formType,
-        openingBalance: formOpeningBalance,
-        icon: formIcon,
-        color: formColor,
-        isDefault: formIsDefault,
-        isSavings: formIsSavings,
-      });
-      showToast("Akun berhasil ditambahkan!", "success");
-      setShowAddModal(false);
-      triggerRefresh();
-    } catch (err) {
-      showToast("Gagal menambahkan akun: " + String(err), "error");
-    }
   };
 
   const performUpdate = async () => {
@@ -143,34 +152,50 @@ export const Accounts: React.FC<AccountsProps> = ({ showToast, onCreateGoalReque
         color: formColor,
         isSavings: formIsSavings,
       });
-
       if (formIsDefault && !editingAccount.is_default) {
         await invoke("set_default_account", { id: editingAccount.id });
       }
-
-      showToast("Akun berhasil diperbarui!", "success");
-      setEditingAccount(null);
+      showToast(t("acc_updated_toast"), "success");
+      closeFormModal();
       triggerRefresh();
     } catch (err) {
-      showToast("Gagal memperbarui akun: " + String(err), "error");
+      showToast(String(err), "error");
     }
   };
 
-  const handleSaveEdit = (e: React.FormEvent) => {
+  const handleSubmitForm = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingAccount) return;
     if (!formName.trim()) {
-      showToast(t("acc_name") + " tidak boleh kosong", "warning");
+      showToast(t("acc_name_required"), "warning");
       return;
     }
 
-    // Jika saldo awal diubah, wajib konfirmasi dulu
-    if (formOpeningBalance !== editingAccount.opening_balance) {
+    if (modalMode === "add") {
+      try {
+        await invoke("create_account", {
+          name: formName.trim(),
+          accountType: formType,
+          openingBalance: formOpeningBalance,
+          icon: formIcon,
+          color: formColor,
+          isDefault: formIsDefault,
+          isSavings: formIsSavings,
+        });
+        showToast(t("acc_created_toast"), "success");
+        closeFormModal();
+        triggerRefresh();
+      } catch (err) {
+        showToast(String(err), "error");
+      }
+      return;
+    }
+
+    if (editingAccount && formOpeningBalance !== editingAccount.opening_balance) {
       setConfirmState({
         isOpen: true,
         title: t("acc_confirm_change_balance_title"),
         description: t("acc_confirm_change_balance_desc"),
-        confirmLabel: "Lanjutkan Simpan",
+        confirmLabel: t("budget_confirm_continue"),
         confirmVariant: "primary",
         onConfirm: () => {
           setConfirmState((prev) => ({ ...prev, isOpen: false }));
@@ -185,10 +210,10 @@ export const Accounts: React.FC<AccountsProps> = ({ showToast, onCreateGoalReque
   const handleSetDefault = async (acc: Account) => {
     try {
       await invoke("set_default_account", { id: acc.id });
-      showToast(`Akun "${acc.name}" dijadikan akun utama.`, "success");
+      showToast(t("acc_default_updated_toast", { name: acc.name }), "success");
       triggerRefresh();
     } catch (err) {
-      showToast("Gagal mengubah akun utama: " + String(err), "error");
+      showToast(String(err), "error");
     }
   };
 
@@ -197,7 +222,6 @@ export const Accounts: React.FC<AccountsProps> = ({ showToast, onCreateGoalReque
       showToast(t("acc_archive_error_balance"), "warning");
       return;
     }
-
     setConfirmState({
       isOpen: true,
       title: t("acc_archive_confirm_title"),
@@ -208,10 +232,10 @@ export const Accounts: React.FC<AccountsProps> = ({ showToast, onCreateGoalReque
         setConfirmState((prev) => ({ ...prev, isOpen: false }));
         try {
           await invoke("archive_account", { id: acc.id });
-          showToast(`Akun "${acc.name}" telah diarsipkan.`, "success");
+          showToast(t("acc_archived_toast", { name: acc.name }), "success");
           triggerRefresh();
         } catch (err) {
-          showToast("Gagal mengarsipkan akun: " + String(err), "error");
+          showToast(String(err), "error");
         }
       },
     });
@@ -220,14 +244,16 @@ export const Accounts: React.FC<AccountsProps> = ({ showToast, onCreateGoalReque
   const handleUnarchive = async (acc: Account) => {
     try {
       await invoke("unarchive_account", { id: acc.id });
-      showToast(`Akun "${acc.name}" telah diaktifkan kembali.`, "success");
+      showToast(t("acc_unarchived_toast", { name: acc.name }), "success");
       triggerRefresh();
     } catch (err) {
-      showToast("Gagal membatalkan arsip: " + String(err), "error");
+      showToast(String(err), "error");
     }
   };
 
   const activeAccounts = accounts.filter((a) => !a.is_archived);
+  const dailyAccounts = activeAccounts.filter((a) => !a.is_savings);
+  const savingsAccounts = activeAccounts.filter((a) => a.is_savings);
   const archivedAccounts = accounts.filter((a) => a.is_archived);
 
   const getAccountTypeLabel = (type: string) => {
@@ -244,348 +270,433 @@ export const Accounts: React.FC<AccountsProps> = ({ showToast, onCreateGoalReque
     return "account_balance_wallet";
   };
 
-  // Editing account connected goals check
   const editingConnectedGoals = editingAccount
     ? savingGoals.filter((g) => g.account_id === editingAccount.id)
     : [];
 
   return (
-    <div className="space-y-6 max-w-6xl mx-auto pb-16">
+    <div className="space-y-6 pb-12">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-surface-container-lowest p-6 rounded-3xl border border-surface-container-high/60 shadow-sm">
+      <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-2xl font-bold text-on-surface tracking-tight flex items-center gap-2">
-            <span className="material-symbols-rounded text-primary text-3xl">account_balance</span>
+          <h2 className="font-display text-2xl font-semibold text-ink">
             {t("acc_title")}
           </h2>
-          <p className="text-sm text-on-surface-variant mt-1">{t("acc_subtitle")}</p>
+          <p className="text-xs text-ink-muted mt-0.5">{t("acc_subtitle")}</p>
         </div>
-        <div className="flex items-center gap-2">
-          <button
-            onClick={() => {
-              setTransferDefaultSourceId(null);
-              setIsTransferModalOpen(true);
-            }}
-            className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-700 font-semibold text-sm shadow-xs hover:bg-indigo-100 transition-all active:scale-95"
-          >
-            <span className="material-symbols-rounded text-lg">sync_alt</span>
-            <span>{t("acc_transfer_btn")}</span>
-          </button>
-          <button
-            onClick={openAddModal}
-            className="flex items-center justify-center gap-2 px-5 py-2.5 rounded-full bg-primary text-on-primary font-semibold text-sm shadow hover:bg-primary/90 transition-all active:scale-95"
-          >
-            <span className="material-symbols-rounded text-lg">add</span>
-            <span>{t("acc_add_btn").replace(/^\+\s*/, "")}</span>
-          </button>
+        <button
+          type="button"
+          onClick={openAddModal}
+          className="h-10 px-4 rounded-lg bg-action text-action-ink hover:bg-action-hover text-xs font-semibold flex items-center gap-1.5 btn-press"
+        >
+          <span className="material-symbols-rounded text-[17px]">add</span>
+          <span>{t("acc_add_btn").replace(/^\+\s*/, "")}</span>
+        </button>
+      </header>
+
+      {isLoading && accounts.length === 0 ? (
+        <div className="surface-card p-10 text-center text-xs text-ink-muted">
+          {t("acc_loading")}
         </div>
-      </div>
+      ) : activeAccounts.length === 0 ? (
+        <div className="surface-card p-10 text-center text-xs text-ink-muted">
+          {t("dash_no_accounts")}
+        </div>
+      ) : (
+        <>
+          {/* SECTION 1: DAILY ACCOUNTS */}
+          {dailyAccounts.length > 0 && (
+            <section className="space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="text-xs font-semibold text-ink-secondary uppercase tracking-wider">
+                  {t("acc_section_daily")} ({dailyAccounts.length})
+                </h3>
+              </div>
 
-      {/* Active Accounts Grid */}
-      <div>
-        <h3 className="text-sm font-bold uppercase tracking-wider text-on-surface-variant mb-4 px-1">
-          {t("acc_title")} ({activeAccounts.length})
-        </h3>
-        {isLoading && accounts.length === 0 ? (
-          <div className="p-12 text-center text-on-surface-variant">Memuat data akun...</div>
-        ) : activeAccounts.length === 0 ? (
-          <div className="p-12 text-center text-on-surface-variant bg-surface-container-lowest rounded-3xl border border-dashed border-outline-variant">
-            {t("dash_no_accounts")}
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {activeAccounts.map((acc) => {
-              const iconName = acc.icon || getAccountIconDefault(acc.account_type);
-              const isNegative = acc.current_balance < 0;
-              const connectedGoals = savingGoals.filter((g) => g.account_id === acc.id);
-
-              return (
-                <div
-                  key={acc.id}
-                  className={`bg-surface-container-lowest p-5 rounded-3xl border shadow-sm hover:shadow-md transition-all flex flex-col justify-between ${
-                    acc.is_savings
-                      ? "border-indigo-200 bg-indigo-50/20"
-                      : "border-surface-container-high/60"
-                  }`}
-                >
-                  <div>
-                    {/* Card Top: Icon, Name, Badge */}
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="flex items-center gap-3 min-w-0">
-                        <div
-                          className="w-11 h-11 rounded-2xl flex items-center justify-center flex-shrink-0 text-white shadow-sm"
-                          style={{ backgroundColor: acc.color || (acc.is_savings ? "#6366f1" : "#10B981") }}
-                        >
-                          <span className="material-symbols-rounded text-xl">
-                            {acc.is_savings ? "savings" : iconName}
-                          </span>
-                        </div>
-                        <div className="min-w-0">
-                          <h4 className="font-bold text-base text-on-surface truncate">{acc.name}</h4>
-                          <div className="flex items-center gap-1.5 mt-0.5">
-                            <span className="inline-block text-[11px] font-medium px-2 py-0.5 rounded-full bg-surface-container text-on-surface-variant">
-                              {getAccountTypeLabel(acc.account_type)}
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                {dailyAccounts.map((acc) => (
+                  <div
+                    key={acc.id}
+                    className="surface-card p-4 flex flex-col justify-between gap-4"
+                  >
+                    <div className="space-y-3">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <div className="w-9 h-9 rounded-lg bg-subtle border border-hairline text-ink-secondary flex items-center justify-center shrink-0">
+                            <span className="material-symbols-rounded text-[18px]">
+                              {acc.icon || getAccountIconDefault(acc.account_type)}
                             </span>
-                            {acc.is_savings ? (
-                              <span className="inline-block text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-700 border border-indigo-200">
-                                {t("acc_badge_savings")}
-                              </span>
-                            ) : (
-                              <span className="inline-block text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-                                {t("acc_badge_daily")}
-                              </span>
-                            )}
+                          </div>
+                          <div className="min-w-0">
+                            <p className="text-sm font-semibold text-ink truncate">
+                              {acc.name}
+                            </p>
+                            <p className="text-[11px] text-ink-muted">
+                              {getAccountTypeLabel(acc.account_type)}
+                            </p>
                           </div>
                         </div>
-                      </div>
-
-                      {/* Default Badge */}
-                      {acc.is_default && (
-                        <span className="flex-shrink-0 inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
-                          <span className="material-symbols-rounded text-xs">star</span>
-                          {t("acc_default")}
-                        </span>
-                      )}
-                    </div>
-
-                    {/* Card Body: Balance */}
-                    <div className="mt-5 pt-3 border-t border-surface-container-high/40">
-                      <p className="text-xs text-on-surface-variant font-medium">{t("acc_current_balance")}</p>
-                      <p
-                        className={`text-xl font-bold tracking-tight mt-0.5 ${
-                          isNegative ? "text-error" : "text-on-surface"
-                        }`}
-                      >
-                        Rp {acc.current_balance.toLocaleString("id-ID")}
-                      </p>
-                      {acc.opening_balance !== 0 && (
-                        <p className="text-[11px] text-on-surface-variant/70 mt-0.5">
-                          {t("acc_opening_balance")}: Rp {acc.opening_balance.toLocaleString("id-ID")}
-                        </p>
-                      )}
-                    </div>
-
-                    {/* Akun Tabungan: Daftar Goals Terhubung */}
-                    {acc.is_savings && (
-                      <div className="mt-4 pt-3 border-t border-indigo-100/80">
-                        <div className="flex items-center justify-between mb-2">
-                          <span className="text-xs font-bold text-indigo-950 flex items-center gap-1">
-                            <span className="material-symbols-rounded text-sm">flag</span>
-                            {t("acc_connected_goals")} ({connectedGoals.length})
+                        {acc.is_default && (
+                          <span className="px-2 py-0.5 rounded-md bg-subtle border border-hairline text-[11px] font-medium text-ink-secondary shrink-0">
+                            {t("acc_default_badge")}
                           </span>
-                        </div>
-                        {connectedGoals.length === 0 ? (
-                          <p className="text-[11px] text-on-surface-variant italic">
-                            {t("acc_no_goals")}
-                          </p>
-                        ) : (
-                          <div className="space-y-2">
-                            {connectedGoals.map((g) => {
-                              const pct = g.target_amount > 0 ? (g.current_amount / g.target_amount) * 100 : 0;
-                              return (
-                                <div key={g.id} className="bg-white/80 p-2 rounded-xl border border-indigo-100 text-xs">
-                                  <div className="flex justify-between items-center mb-1">
-                                    <span className="font-semibold text-on-surface truncate">{g.name}</span>
-                                    <span className="text-[10px] font-bold text-indigo-700">{pct.toFixed(0)}%</span>
-                                  </div>
-                                  <div className="w-full bg-indigo-100 h-1.5 rounded-full overflow-hidden">
-                                    <div
-                                      className="bg-indigo-600 h-full rounded-full transition-all"
-                                      style={{ width: `${Math.min(100, Math.max(0, pct))}%` }}
-                                    />
-                                  </div>
-                                  <div className="flex justify-between text-[10px] text-on-surface-variant mt-1">
-                                    <span>Rp {g.current_amount.toLocaleString("id-ID")}</span>
-                                    <span>Rp {g.target_amount.toLocaleString("id-ID")}</span>
-                                  </div>
-                                </div>
-                              );
-                            })}
-                          </div>
                         )}
                       </div>
-                    )}
-                  </div>
 
-                  {/* Card Bottom Actions */}
-                  <div className="mt-5 pt-3 border-t border-surface-container-high/40 flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1">
-                      <button
-                        onClick={() => openEditModal(acc)}
-                        className="px-3 py-1.5 rounded-full text-xs font-semibold bg-surface-container text-on-surface hover:bg-surface-container-high transition-colors"
-                      >
-                        {t("acc_edit")}
-                      </button>
-                      <button
-                        onClick={() => {
-                          setTransferDefaultSourceId(acc.id);
-                          setIsTransferModalOpen(true);
-                        }}
-                        className="px-3 py-1.5 rounded-full text-xs font-medium text-indigo-700 hover:bg-indigo-50 transition-colors"
-                      >
-                        {t("acc_transfer_btn")}
-                      </button>
-                      {!acc.is_default && !acc.is_savings && (
+                      <div>
+                        <p className="font-display text-xl font-bold text-ink num-tabular">
+                          {formatRupiah(acc.current_balance)}
+                        </p>
+                        <p className="text-[11px] text-ink-muted num-tabular mt-0.5">
+                          {t("acc_opening_balance")}:{" "}
+                          {formatRupiah(acc.opening_balance)}
+                        </p>
+                      </div>
+                    </div>
+
+                    {/* Single-Line Actions */}
+                    <div className="pt-3 border-t border-hairline flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 flex-nowrap overflow-x-auto">
                         <button
-                          onClick={() => handleSetDefault(acc)}
-                          className="px-3 py-1.5 rounded-full text-xs font-medium text-on-surface-variant hover:text-primary hover:bg-primary/10 transition-colors"
+                          type="button"
+                          onClick={() => openEditModal(acc)}
+                          className="h-8 px-2.5 rounded-md border border-hairline bg-card hover:bg-hover text-xs font-medium text-ink whitespace-nowrap btn-press"
                         >
-                          {t("acc_set_default")}
+                          {t("action_edit")}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setTransferDefaultSourceId(acc.id);
+                            setIsTransferModalOpen(true);
+                          }}
+                          className="h-8 px-2.5 rounded-md border border-hairline bg-card hover:bg-hover text-xs font-medium text-ink-secondary hover:text-ink whitespace-nowrap btn-press"
+                        >
+                          {t("acc_transfer_btn")}
+                        </button>
+                        {!acc.is_default && (
+                          <button
+                            type="button"
+                            onClick={() => handleSetDefault(acc)}
+                            className="h-8 px-2.5 rounded-md text-xs font-medium text-accent hover:bg-accent-subtle whitespace-nowrap btn-press"
+                          >
+                            {t("acc_set_default")}
+                          </button>
+                        )}
+                      </div>
+                      {!acc.is_default && (
+                        <button
+                          type="button"
+                          onClick={() => handleArchive(acc)}
+                          title={t("acc_archive")}
+                          aria-label={t("acc_archive")}
+                          className="w-8 h-8 rounded-md flex items-center justify-center text-ink-muted hover:text-danger hover:bg-danger-subtle shrink-0 btn-press"
+                        >
+                          <span className="material-symbols-rounded text-[16px]">
+                            archive
+                          </span>
                         </button>
                       )}
                     </div>
-
-                    {!acc.is_default && (
-                      <button
-                        onClick={() => handleArchive(acc)}
-                        title={acc.current_balance !== 0 ? t("acc_archive_error_balance") : t("acc_archive")}
-                        className={`p-1.5 rounded-full text-on-surface-variant transition-colors ${
-                          acc.current_balance === 0
-                            ? "hover:bg-error/10 hover:text-error cursor-pointer"
-                            : "opacity-40 cursor-not-allowed"
-                        }`}
-                      >
-                        <span className="material-symbols-rounded text-base">archive</span>
-                      </button>
-                    )}
                   </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
+                ))}
+              </div>
+            </section>
+          )}
 
-      {/* Archived Accounts Section */}
+          {/* SECTION 2: SAVINGS ACCOUNTS */}
+          {savingsAccounts.length > 0 && (
+            <section className="space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="text-xs font-semibold text-ink-secondary uppercase tracking-wider">
+                  {t("acc_section_savings")} ({savingsAccounts.length})
+                </h3>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {savingsAccounts.map((acc) => {
+                  const linkedGoals = savingGoals.filter(
+                    (g) => g.account_id === acc.id
+                  );
+                  return (
+                    <div
+                      key={acc.id}
+                      className="surface-card p-4 flex flex-col justify-between gap-4"
+                    >
+                      <div className="space-y-3">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <div className="w-9 h-9 rounded-lg bg-accent-subtle border border-accent/20 text-accent flex items-center justify-center shrink-0">
+                              <span className="material-symbols-rounded text-[18px]">
+                                savings
+                              </span>
+                            </div>
+                            <div className="min-w-0">
+                              <p className="text-sm font-semibold text-ink truncate">
+                                {acc.name}
+                              </p>
+                              <p className="text-[11px] text-ink-muted">
+                                {getAccountTypeLabel(acc.account_type)} ·{" "}
+                                {t("acc_badge_savings")}
+                              </p>
+                            </div>
+                          </div>
+                          <p className="font-display text-lg font-bold text-ink num-tabular shrink-0">
+                            {formatRupiah(acc.current_balance)}
+                          </p>
+                        </div>
+
+                        {/* Connected Saving Goals */}
+                        <div className="pt-2.5 border-t border-hairline space-y-2">
+                          <p className="text-[11px] font-medium text-ink-muted">
+                            {t("acc_connected_goals")} ({linkedGoals.length})
+                          </p>
+                          {linkedGoals.length === 0 ? (
+                            <p className="text-xs text-ink-muted">
+                              {t("acc_no_goals")}
+                            </p>
+                          ) : (
+                            <div className="space-y-2">
+                              {linkedGoals.map((g) => {
+                                const pct =
+                                  g.target_amount > 0
+                                    ? Math.min(
+                                        100,
+                                        (g.current_amount / g.target_amount) *
+                                          100
+                                      )
+                                    : 0;
+                                return (
+                                  <div
+                                    key={g.id}
+                                    className="p-2.5 rounded-lg bg-subtle border border-hairline space-y-1"
+                                  >
+                                    <div className="flex items-center justify-between text-xs">
+                                      <span className="font-medium text-ink truncate">
+                                        {g.name}
+                                      </span>
+                                      <span className="font-semibold text-accent num-tabular">
+                                        {Math.round(pct)}%
+                                      </span>
+                                    </div>
+                                    <div className="w-full h-1 rounded-full bg-hairline overflow-hidden">
+                                      <div
+                                        className="h-full bg-accent rounded-full"
+                                        style={{ width: `${pct}%` }}
+                                      />
+                                    </div>
+                                    <div className="flex items-center justify-between text-[11px] text-ink-muted num-tabular">
+                                      <span>{formatRupiah(g.current_amount)}</span>
+                                      <span>{formatRupiah(g.target_amount)}</span>
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Single-Line Actions */}
+                      <div className="pt-3 border-t border-hairline flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 flex-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => openEditModal(acc)}
+                            className="h-8 px-2.5 rounded-md border border-hairline bg-card hover:bg-hover text-xs font-medium text-ink whitespace-nowrap btn-press"
+                          >
+                            {t("action_edit")}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setTransferDefaultSourceId(acc.id);
+                              setIsTransferModalOpen(true);
+                            }}
+                            className="h-8 px-2.5 rounded-md border border-hairline bg-card hover:bg-hover text-xs font-medium text-ink-secondary hover:text-ink whitespace-nowrap btn-press"
+                          >
+                            {t("acc_transfer_btn")}
+                          </button>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleArchive(acc)}
+                          title={t("acc_archive")}
+                          aria-label={t("acc_archive")}
+                          className="w-8 h-8 rounded-md flex items-center justify-center text-ink-muted hover:text-danger hover:bg-danger-subtle shrink-0 btn-press"
+                        >
+                          <span className="material-symbols-rounded text-[16px]">
+                            archive
+                          </span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+        </>
+      )}
+
+      {/* Archived Accounts */}
       {archivedAccounts.length > 0 && (
-        <div className="pt-6 border-t border-surface-container-high/60">
-          <h3 className="text-sm font-bold uppercase tracking-wider text-on-surface-variant mb-4 px-1">
+        <section className="space-y-2.5">
+          <h3 className="text-xs font-semibold text-ink-muted uppercase tracking-wider">
             {t("acc_archived")} ({archivedAccounts.length})
           </h3>
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 opacity-75">
+          <div className="surface-card divide-y divide-hairline overflow-hidden">
             {archivedAccounts.map((acc) => (
               <div
                 key={acc.id}
-                className="bg-surface-container-lowest p-4 rounded-3xl border border-surface-container-high/40 shadow-none flex items-center justify-between"
+                className="px-4 py-3 flex items-center justify-between gap-3"
               >
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-10 h-10 rounded-2xl flex items-center justify-center flex-shrink-0 bg-surface-container text-on-surface-variant">
-                    <span className="material-symbols-rounded text-lg">archive</span>
-                  </div>
-                  <div className="min-w-0">
-                    <h4 className="font-bold text-sm text-on-surface truncate">{acc.name}</h4>
-                    <p className="text-xs text-on-surface-variant">
-                      Rp {acc.current_balance.toLocaleString("id-ID")}
-                    </p>
-                  </div>
+                <div className="min-w-0">
+                  <p className="text-sm font-medium text-ink-secondary truncate">
+                    {acc.name}
+                  </p>
+                  <p className="text-xs text-ink-muted num-tabular">
+                    {formatRupiah(acc.current_balance)}
+                  </p>
                 </div>
                 <button
+                  type="button"
                   onClick={() => handleUnarchive(acc)}
-                  className="px-3 py-1.5 rounded-full text-xs font-medium bg-surface-container text-primary hover:bg-primary/10 transition-colors"
+                  className="h-8 px-3 rounded-md border border-hairline bg-card hover:bg-hover text-xs font-medium text-ink btn-press"
                 >
                   {t("acc_unarchive")}
                 </button>
               </div>
             ))}
           </div>
-        </div>
+        </section>
       )}
 
-      {/* Add Account Modal */}
-      {showAddModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4">
-          <div className="bg-surface-container-lowest w-full max-w-md rounded-3xl p-6 shadow-2xl border border-surface-container-high animate-in fade-in zoom-in-95 duration-150">
-            <div className="flex items-center justify-between mb-4">
-              <h3 className="text-lg font-bold text-on-surface">{t("acc_add_btn")}</h3>
-              <button
-                onClick={() => setShowAddModal(false)}
-                className="p-1.5 rounded-full hover:bg-surface-container text-on-surface-variant"
+      {/* Add / Edit Account Modal */}
+      {modalPresence.shouldRender && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="account-modal-title"
+          className={`t-modal-backdrop ${modalPresence.stateClass} fixed inset-0 z-50 flex items-center justify-center p-4 overflow-y-auto`}
+          style={{ backgroundColor: "var(--backdrop-scrim)" }}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) closeFormModal();
+          }}
+        >
+          <div
+            className={`t-modal ${modalPresence.stateClass} surface-overlay w-full max-w-md my-auto overflow-hidden`}
+          >
+            <div className="px-5 py-4 border-b border-hairline flex items-center justify-between">
+              <h3
+                id="account-modal-title"
+                className="font-display text-lg font-semibold text-ink"
               >
-                <span className="material-symbols-rounded text-xl">close</span>
+                {modalMode === "edit"
+                  ? t("acc_edit")
+                  : t("acc_add_btn").replace(/^\+\s*/, "")}
+              </h3>
+              <button
+                type="button"
+                onClick={closeFormModal}
+                aria-label={t("acc_cancel")}
+                className="hit-target-40 w-8 h-8 rounded-lg flex items-center justify-center text-ink-muted hover:text-ink hover:bg-hover btn-press"
+              >
+                <span className="material-symbols-rounded text-[20px]">
+                  close
+                </span>
               </button>
             </div>
 
-            <form onSubmit={handleSaveAdd} className="space-y-4">
-              {/* Quick Names Chips */}
-              <div>
-                <label className="block text-xs font-semibold text-on-surface-variant mb-2">
-                  {t("acc_quick_names")}
-                </label>
-                <div className="flex flex-wrap gap-1.5">
-                  {QUICK_NAMES.map((q) => (
-                    <button
-                      key={q.name}
-                      type="button"
-                      onClick={() => handleSelectQuickName(q)}
-                      className={`px-3 py-1 rounded-full text-xs font-medium transition-all ${
-                        formName === q.name
-                          ? "bg-primary text-on-primary shadow-sm"
-                          : "bg-surface-container hover:bg-surface-container-high text-on-surface"
-                      }`}
-                    >
-                      {q.name}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Name Input */}
-              <div>
-                <label className="block text-xs font-semibold text-on-surface-variant mb-1">
-                  {t("acc_name")} <span className="text-error">*</span>
+            <form
+              onSubmit={handleSubmitForm}
+              className="p-5 space-y-4 max-h-[82vh] overflow-y-auto"
+            >
+              {/* Name */}
+              <div className="space-y-1.5">
+                <label className="block text-xs font-medium text-ink-secondary">
+                  {t("acc_name")}
                 </label>
                 <input
                   type="text"
+                  required
                   value={formName}
                   onChange={(e) => setFormName(e.target.value)}
-                  placeholder="Misal: BCA, GoPay, Tunai Dompet"
-                  className="w-full px-4 py-2.5 rounded-2xl bg-surface-container border-none text-on-surface font-medium text-sm focus:ring-2 focus:ring-primary outline-none"
-                  required
+                  placeholder={t("acc_name_placeholder")}
+                  className="w-full h-10 px-3 rounded-lg bg-subtle border border-hairline text-sm text-ink focus:outline-none focus:bg-card focus:border-accent"
                 />
+                {modalMode === "add" && (
+                  <div className="flex flex-wrap gap-1 pt-1">
+                    {QUICK_NAMES.map((item) => (
+                      <button
+                        key={item.name}
+                        type="button"
+                        onClick={() => handleSelectQuickName(item)}
+                        className={`h-7 px-2.5 rounded-md border text-[11px] font-medium btn-press ${
+                          formName === item.name
+                            ? "bg-accent-subtle border-accent text-accent font-semibold"
+                            : "bg-card border-hairline text-ink-secondary hover:bg-hover"
+                        }`}
+                      >
+                        {item.name}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
 
-              {/* Fungsi Akun: Harian | Tabungan (Segmented Chips) */}
-              <div>
-                <label className="block text-xs font-semibold text-on-surface-variant mb-1.5">
+              {/* Function: Daily vs Savings */}
+              <div className="space-y-1.5">
+                <label className="block text-xs font-medium text-ink-secondary">
                   {t("acc_function")}
                 </label>
-                <div className="grid grid-cols-2 bg-surface-container p-1 rounded-2xl gap-1">
+                <div className="grid grid-cols-2 p-0.5 bg-hover rounded-lg gap-1">
                   <button
                     type="button"
+                    disabled={
+                      modalMode === "edit" &&
+                      Boolean(editingAccount?.is_savings) &&
+                      editingConnectedGoals.length > 0
+                    }
                     onClick={() => setFormIsSavings(false)}
-                    className={`py-2 text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1.5 ${
+                    className={`h-9 rounded-md text-xs font-medium transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
                       !formIsSavings
-                        ? "bg-surface-container-lowest text-emerald-700 shadow-sm"
-                        : "text-on-surface-variant hover:text-on-surface"
+                        ? "bg-card text-ink font-semibold shadow-xs"
+                        : "text-ink-secondary hover:text-ink"
                     }`}
                   >
-                    <span className="material-symbols-rounded text-base">payments</span>
-                    <span>{t("acc_function_daily")}</span>
+                    {t("acc_function_daily")}
                   </button>
                   <button
                     type="button"
                     onClick={() => setFormIsSavings(true)}
-                    className={`py-2 text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1.5 ${
+                    className={`h-9 rounded-md text-xs font-medium transition-colors ${
                       formIsSavings
-                        ? "bg-surface-container-lowest text-indigo-700 shadow-sm"
-                        : "text-on-surface-variant hover:text-on-surface"
+                        ? "bg-card text-ink font-semibold shadow-xs"
+                        : "text-ink-secondary hover:text-ink"
                     }`}
                   >
-                    <span className="material-symbols-rounded text-base">savings</span>
-                    <span>{t("acc_function_savings")}</span>
+                    {t("acc_function_savings")}
                   </button>
                 </div>
-                <p className="text-[11px] text-on-surface-variant mt-1.5 px-1 leading-relaxed">
+                {modalMode === "edit" &&
+                  editingAccount?.is_savings &&
+                  editingConnectedGoals.length > 0 && (
+                    <p className="text-[11px] text-warning bg-warning-subtle border border-warning/25 rounded-md p-2">
+                      {t("acc_cannot_change_to_daily_warning")}
+                    </p>
+                  )}
+                <p className="text-[11px] text-ink-muted">
                   {t("acc_function_hint")}
                 </p>
               </div>
 
-              {/* Account Type Segmented Chips */}
-              <div>
-                <label className="block text-xs font-semibold text-on-surface-variant mb-1.5">
+              {/* Account Type */}
+              <div className="space-y-1.5">
+                <label className="block text-xs font-medium text-ink-secondary">
                   {t("acc_type")}
                 </label>
-                <div className="flex bg-surface-container p-1 rounded-2xl gap-1">
+                <div className="grid grid-cols-3 p-0.5 bg-hover rounded-lg gap-1">
                   {(["cash", "bank", "ewallet"] as const).map((type) => (
                     <button
                       key={type}
@@ -594,177 +705,10 @@ export const Accounts: React.FC<AccountsProps> = ({ showToast, onCreateGoalReque
                         setFormType(type);
                         setFormIcon(getAccountIconDefault(type));
                       }}
-                      className={`flex-1 py-2 text-xs font-semibold rounded-xl transition-all ${
+                      className={`h-9 rounded-md text-xs font-medium transition-colors ${
                         formType === type
-                          ? "bg-surface-container-lowest text-primary shadow-sm"
-                          : "text-on-surface-variant hover:text-on-surface"
-                      }`}
-                    >
-                      {getAccountTypeLabel(type)}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Opening Balance with Quick Chips */}
-              <div>
-                <label className="block text-xs font-semibold text-on-surface-variant mb-1">
-                  {t("acc_opening_balance")}
-                </label>
-                <input
-                  type="number"
-                  min="0"
-                  step="1000"
-                  value={formOpeningBalance === 0 ? "" : formOpeningBalance}
-                  onChange={(e) => setFormOpeningBalance(Number(e.target.value) || 0)}
-                  placeholder="0"
-                  className="w-full px-4 py-2.5 rounded-2xl bg-surface-container border-none text-on-surface font-bold text-sm focus:ring-2 focus:ring-primary outline-none"
-                />
-
-                <div className="flex flex-wrap gap-1 mt-2">
-                  {QUICK_AMOUNTS.map((amt) => (
-                    <button
-                      key={amt}
-                      type="button"
-                      onClick={() => setFormOpeningBalance(amt)}
-                      className={`px-2.5 py-0.5 rounded-full text-[11px] font-medium transition-colors ${
-                        formOpeningBalance === amt
-                          ? "bg-secondary-container text-on-secondary-container"
-                          : "bg-surface-container text-on-surface-variant hover:bg-surface-container-high"
-                      }`}
-                    >
-                      {amt === 0 ? "Rp 0" : `Rp ${(amt / 1000).toLocaleString("id-ID")}k`}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Is Default Checkbox (only for daily accounts) */}
-              {!formIsSavings && (
-                <div className="flex items-center gap-2 pt-1">
-                  <input
-                    type="checkbox"
-                    id="add_is_default"
-                    checked={formIsDefault}
-                    onChange={(e) => setFormIsDefault(e.target.checked)}
-                    className="w-4 h-4 rounded text-primary focus:ring-primary"
-                  />
-                  <label htmlFor="add_is_default" className="text-xs font-medium text-on-surface cursor-pointer">
-                    {t("acc_set_default")}
-                  </label>
-                </div>
-              )}
-
-              {/* Buttons */}
-              <div className="flex items-center justify-end gap-2 pt-4 border-t border-surface-container-high">
-                <button
-                  type="button"
-                  onClick={() => setShowAddModal(false)}
-                  className="px-4 py-2 rounded-full text-xs font-semibold text-on-surface-variant hover:bg-surface-container transition-colors"
-                >
-                  {t("acc_cancel")}
-                </button>
-                <button
-                  type="submit"
-                  className="px-5 py-2 rounded-full bg-primary text-on-primary font-semibold text-xs shadow hover:bg-primary/90 transition-all active:scale-95"
-                >
-                  {t("acc_save")}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Edit Account Modal */}
-      {editingAccount && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4">
-          <div className="bg-surface-container-lowest w-full max-w-md rounded-3xl p-6 shadow-2xl border border-surface-container-high animate-in fade-in zoom-in-95 duration-150">
-            <div className="flex items-center justify-between mb-4">
-              <h3 className="text-lg font-bold text-on-surface">{t("acc_edit")}</h3>
-              <button
-                onClick={() => setEditingAccount(null)}
-                className="p-1.5 rounded-full hover:bg-surface-container text-on-surface-variant"
-              >
-                <span className="material-symbols-rounded text-xl">close</span>
-              </button>
-            </div>
-
-            <form onSubmit={handleSaveEdit} className="space-y-4">
-              {/* Name */}
-              <div>
-                <label className="block text-xs font-semibold text-on-surface-variant mb-1">
-                  {t("acc_name")} <span className="text-error">*</span>
-                </label>
-                <input
-                  type="text"
-                  value={formName}
-                  onChange={(e) => setFormName(e.target.value)}
-                  className="w-full px-4 py-2.5 rounded-2xl bg-surface-container border-none text-on-surface font-medium text-sm focus:ring-2 focus:ring-primary outline-none"
-                  required
-                />
-              </div>
-
-              {/* Fungsi Akun: Harian | Tabungan */}
-              <div>
-                <label className="block text-xs font-semibold text-on-surface-variant mb-1.5">
-                  {t("acc_function")}
-                </label>
-                <div className="grid grid-cols-2 bg-surface-container p-1 rounded-2xl gap-1">
-                  <button
-                    type="button"
-                    disabled={editingAccount.is_savings && editingConnectedGoals.length > 0}
-                    onClick={() => setFormIsSavings(false)}
-                    className={`py-2 text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1.5 ${
-                      !formIsSavings
-                        ? "bg-surface-container-lowest text-emerald-700 shadow-sm"
-                        : editingAccount.is_savings && editingConnectedGoals.length > 0
-                        ? "opacity-40 cursor-not-allowed text-on-surface-variant"
-                        : "text-on-surface-variant hover:text-on-surface"
-                    }`}
-                  >
-                    <span className="material-symbols-rounded text-base">payments</span>
-                    <span>{t("acc_function_daily")}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setFormIsSavings(true)}
-                    className={`py-2 text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1.5 ${
-                      formIsSavings
-                        ? "bg-surface-container-lowest text-indigo-700 shadow-sm"
-                        : "text-on-surface-variant hover:text-on-surface"
-                    }`}
-                  >
-                    <span className="material-symbols-rounded text-base">savings</span>
-                    <span>{t("acc_function_savings")}</span>
-                  </button>
-                </div>
-                {editingAccount.is_savings && editingConnectedGoals.length > 0 && (
-                  <p className="text-[11px] text-amber-700 bg-amber-50 p-2 rounded-xl border border-amber-200 mt-2 flex items-start gap-1">
-                    <span className="material-symbols-rounded text-sm shrink-0">info</span>
-                    <span>{t("acc_cannot_change_to_daily_warning")}</span>
-                  </p>
-                )}
-                <p className="text-[11px] text-on-surface-variant mt-1.5 px-1 leading-relaxed">
-                  {t("acc_function_hint")}
-                </p>
-              </div>
-
-              {/* Account Type Segmented Chips */}
-              <div>
-                <label className="block text-xs font-semibold text-on-surface-variant mb-1.5">
-                  {t("acc_type")}
-                </label>
-                <div className="flex bg-surface-container p-1 rounded-2xl gap-1">
-                  {(["cash", "bank", "ewallet"] as const).map((type) => (
-                    <button
-                      key={type}
-                      type="button"
-                      onClick={() => setFormType(type)}
-                      className={`flex-1 py-2 text-xs font-semibold rounded-xl transition-all ${
-                        formType === type
-                          ? "bg-surface-container-lowest text-primary shadow-sm"
-                          : "text-on-surface-variant hover:text-on-surface"
+                          ? "bg-card text-ink font-semibold shadow-xs"
+                          : "text-ink-secondary hover:text-ink"
                       }`}
                     >
                       {getAccountTypeLabel(type)}
@@ -774,53 +718,81 @@ export const Accounts: React.FC<AccountsProps> = ({ showToast, onCreateGoalReque
               </div>
 
               {/* Opening Balance */}
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="text-xs font-semibold text-on-surface-variant">
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-medium text-ink-secondary">
                     {t("acc_opening_balance")}
                   </label>
-                  <span className="text-[11px] text-amber-600 dark:text-amber-400 font-medium">
-                    * Perubahan memerlukan konfirmasi
-                  </span>
+                  {modalMode === "edit" && (
+                    <span className="text-[11px] text-warning">
+                      {t("acc_opening_balance_confirm_hint")}
+                    </span>
+                  )}
                 </div>
-                <input
-                  type="number"
-                  min="0"
-                  step="1000"
-                  value={formOpeningBalance === 0 ? "" : formOpeningBalance}
-                  onChange={(e) => setFormOpeningBalance(Number(e.target.value) || 0)}
-                  className="w-full px-4 py-2.5 rounded-2xl bg-surface-container border-none text-on-surface font-bold text-sm focus:ring-2 focus:ring-primary outline-none"
-                />
+                <div className="relative">
+                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-medium text-ink-muted">
+                    Rp
+                  </span>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    value={
+                      formOpeningBalance > 0
+                        ? formOpeningBalance.toLocaleString("id-ID")
+                        : ""
+                    }
+                    onChange={(e) => {
+                      const raw = e.target.value.replace(/\D/g, "");
+                      setFormOpeningBalance(raw ? parseInt(raw, 10) : 0);
+                    }}
+                    placeholder="0"
+                    className="w-full h-10 pl-9 pr-3 rounded-lg bg-subtle border border-hairline text-sm font-semibold num-tabular text-ink focus:outline-none focus:bg-card focus:border-accent"
+                  />
+                </div>
+                {modalMode === "add" && (
+                  <div className="flex flex-wrap gap-1 pt-1">
+                    {QUICK_AMOUNTS.map((amt) => (
+                      <button
+                        key={amt}
+                        type="button"
+                        onClick={() => setFormOpeningBalance(amt)}
+                        className={`h-7 px-2 rounded-md border text-[11px] font-medium num-tabular btn-press ${
+                          formOpeningBalance === amt
+                            ? "bg-accent-subtle border-accent text-accent font-semibold"
+                            : "bg-card border-hairline text-ink-secondary hover:bg-hover"
+                        }`}
+                      >
+                        {formatRupiah(amt, { compact: true, language })}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
 
-              {/* Is Default Checkbox */}
-              {!editingAccount.is_default && !formIsSavings && (
-                <div className="flex items-center gap-2 pt-1">
+              {/* Set Default */}
+              {!formIsSavings && (!editingAccount || !editingAccount.is_default) && (
+                <label className="flex items-center gap-2 text-xs font-medium text-ink cursor-pointer">
                   <input
                     type="checkbox"
-                    id="edit_is_default"
                     checked={formIsDefault}
                     onChange={(e) => setFormIsDefault(e.target.checked)}
-                    className="w-4 h-4 rounded text-primary focus:ring-primary"
+                    className="w-4 h-4 rounded accent-accent"
                   />
-                  <label htmlFor="edit_is_default" className="text-xs font-medium text-on-surface cursor-pointer">
-                    {t("acc_set_default")}
-                  </label>
-                </div>
+                  <span>{t("acc_set_default")}</span>
+                </label>
               )}
 
-              {/* Buttons */}
-              <div className="flex items-center justify-end gap-2 pt-4 border-t border-surface-container-high">
+              <div className="pt-4 border-t border-hairline flex items-center justify-end gap-2">
                 <button
                   type="button"
-                  onClick={() => setEditingAccount(null)}
-                  className="px-4 py-2 rounded-full text-xs font-semibold text-on-surface-variant hover:bg-surface-container transition-colors"
+                  onClick={closeFormModal}
+                  className="h-10 px-4 rounded-lg border border-hairline bg-card hover:bg-hover text-xs font-medium text-ink-secondary hover:text-ink btn-press"
                 >
                   {t("acc_cancel")}
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 rounded-full bg-primary text-on-primary font-semibold text-xs shadow hover:bg-primary/90 transition-all active:scale-95"
+                  className="h-10 px-5 rounded-lg bg-action text-action-ink hover:bg-action-hover text-xs font-semibold btn-press"
                 >
                   {t("acc_save")}
                 </button>
@@ -830,7 +802,6 @@ export const Accounts: React.FC<AccountsProps> = ({ showToast, onCreateGoalReque
         </div>
       )}
 
-      {/* Confirmation Modal */}
       <ConfirmationModal
         isOpen={confirmState.isOpen}
         title={confirmState.title}
@@ -839,10 +810,11 @@ export const Accounts: React.FC<AccountsProps> = ({ showToast, onCreateGoalReque
         cancelLabel={t("acc_cancel")}
         confirmVariant={confirmState.confirmVariant}
         onConfirm={confirmState.onConfirm}
-        onCancel={() => setConfirmState((prev) => ({ ...prev, isOpen: false }))}
+        onCancel={() =>
+          setConfirmState((prev) => ({ ...prev, isOpen: false }))
+        }
       />
 
-      {/* Transfer Modal */}
       <TransferModal
         isOpen={isTransferModalOpen}
         onClose={() => setIsTransferModalOpen(false)}
